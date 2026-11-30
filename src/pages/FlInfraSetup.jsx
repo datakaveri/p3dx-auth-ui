@@ -12,8 +12,6 @@ export const ROLE_NAME = "VM Create Delete Only";
 export const APP_NAME = "p3dx-fl-vm-creator";
 export const RG_SUGGESTION = "p3dx-fl-rg";
 const POLICY_NAME = "P3DX FL VM restriction";
-const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const RG_RE = /^[-\w._()]{1,90}$/;
 
 // Same helpers as InfraPolicyForm.jsx (gov_layer derives the same provider id).
 function slugify(s) {
@@ -51,7 +49,15 @@ const ROLE_ACTIONS = `"Microsoft.Resources/subscriptions/resourceGroups/read",
 "Microsoft.Network/networkInterfaces/read",
 "Microsoft.Network/networkInterfaces/write",
 "Microsoft.Network/networkInterfaces/delete",
-"Microsoft.Network/networkInterfaces/join/action"`;
+"Microsoft.Network/networkInterfaces/join/action",
+"Microsoft.Network/publicIPAddresses/read",
+"Microsoft.Network/publicIPAddresses/write",
+"Microsoft.Network/publicIPAddresses/delete",
+"Microsoft.Network/publicIPAddresses/join/action",
+"Microsoft.Network/networkSecurityGroups/read",
+"Microsoft.Network/networkSecurityGroups/write",
+"Microsoft.Network/networkSecurityGroups/delete",
+"Microsoft.Network/networkSecurityGroups/join/action"`;
 
 const policyRule = vmSize => `{
   "mode": "Indexed",
@@ -127,8 +133,6 @@ export default function FlInfraSetup() {
 
   const [vmClass, setVmClass] = useState(DEFAULT_VM_CLASS);
   const [vmSize, setVmSize] = useState(DEFAULT_VM_SIZE);
-  const [subscriptionId, setSubscriptionId] = useState("");
-  const [resourceGroup, setResourceGroup] = useState("");
   // Reused on save so the new policy supersedes the saved one.
   const [existingInfraId, setExistingInfraId] = useState(null);
   const [loadingExisting, setLoadingExisting] = useState(true);
@@ -164,8 +168,6 @@ export default function FlInfraSetup() {
           setExistingInfraId(item.item_id);
           if (infra.capacity?.instance_class) setVmClass(infra.capacity.instance_class);
           setVmSize(infra.azure.vm_size || infra.capacity?.instance_size || DEFAULT_VM_SIZE);
-          setSubscriptionId(infra.azure.subscription_id || "");
-          setResourceGroup(infra.azure.resource_group || "");
           break;
         }
       } catch {
@@ -177,11 +179,7 @@ export default function FlInfraSetup() {
     return () => { cancelled = true; };
   }, [token, hasInfraRole]);
 
-  const sub = subscriptionId.trim();
-  const rg = resourceGroup.trim();
-  const subInvalid = sub !== "" && !GUID_RE.test(sub);
-  const rgInvalid = rg !== "" && !RG_RE.test(rg);
-  const canSave = hasInfraRole && !saving && !loadingExisting && !!size && GUID_RE.test(sub) && RG_RE.test(rg);
+  const canSave = hasInfraRole && !saving && !loadingExisting && !!size;
 
   const save = async () => {
     if (!canSave) return;
@@ -214,7 +212,7 @@ export default function FlInfraSetup() {
               instance_class: vmClass,
               instance_size: vmSize,
             },
-            azure: { subscription_id: sub, resource_group: rg, vm_name: VM_NAME, vm_size: vmSize },
+            azure: { vm_name: VM_NAME, vm_size: vmSize },
           },
           allowed_techniques: ["FL"],
           allowed_roles: [],
@@ -242,7 +240,7 @@ export default function FlInfraSetup() {
         <div className="page-header-title">
           <h3 className="section-title" style={{ marginBottom: 0 }}>Azure setup for federated learning</h3>
           <div style={{ color: "var(--text-light)", fontSize: "14px" }}>
-            Save your machine and Azure details once, then follow the steps.
+            Save your machine size once, then follow the steps.
           </div>
         </div>
         <div className="page-header-actions">
@@ -264,7 +262,7 @@ export default function FlInfraSetup() {
       </div>
 
       <div className="card" style={{ marginBottom: "18px" }}>
-        <h3 className="section-title" style={{ marginTop: 0 }}>Your machine and Azure details</h3>
+        <h3 className="section-title" style={{ marginTop: 0 }}>Your machine</h3>
         {!hasInfraRole ? (
           <div className="error-message" style={{ marginBottom: "12px" }}>
             You need the Infrastructure Provider role to save this.{" "}
@@ -313,42 +311,6 @@ export default function FlInfraSetup() {
           </div>
         </div>
 
-        <div style={{ fontWeight: 600, margin: "16px 0 8px" }}>Azure details</div>
-        <div className="grid">
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Subscription ID</label>
-            <input
-              className="input"
-              placeholder="00000000-0000-0000-0000-000000000000"
-              autoComplete="off"
-              disabled={formDisabled}
-              value={subscriptionId}
-              onChange={e => { setSubscriptionId(e.target.value); setSaved(false); }}
-            />
-            {subInvalid ? (
-              <div className="error-message" style={{ marginTop: "4px" }}>Must be a GUID like 00000000-0000-0000-0000-000000000000</div>
-            ) : (
-              <div style={hint}>From Step 1 below.</div>
-            )}
-          </div>
-          <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Resource group</label>
-            <input
-              className="input"
-              placeholder={RG_SUGGESTION}
-              autoComplete="off"
-              disabled={formDisabled}
-              value={resourceGroup}
-              onChange={e => { setResourceGroup(e.target.value); setSaved(false); }}
-            />
-            {rgInvalid ? (
-              <div className="error-message" style={{ marginTop: "4px" }}>Use 1 to 90 letters, digits, hyphens, underscores, periods or parentheses</div>
-            ) : (
-              <div style={hint}>The name you chose in Step 1 below.</div>
-            )}
-          </div>
-        </div>
-
         <div style={{ marginTop: "16px" }}>
           <button className="btn btn-primary" type="button" style={{ width: "auto" }} disabled={!canSave} onClick={save}>
             {saving ? "Saving..." : existingInfraId ? "Update" : "Save"}
@@ -361,8 +323,8 @@ export default function FlInfraSetup() {
           <li>In the Azure portal open <strong>Resource groups</strong> and click <strong>+ Create</strong>.</li>
           <li>Choose your <strong>Subscription</strong>, a <strong>Resource group</strong> name (we suggest <code>{RG_SUGGESTION}</code>) and a <strong>Region</strong>.</li>
           <li>Click <strong>Review + create</strong>, then <strong>Create</strong>.</li>
-          <li>Enter your <strong>Subscription ID</strong> and the <strong>resource group name</strong> in the form above and save.</li>
         </ol>
+        <div>P3DX finds your subscription and resource group automatically from the token, so attach the app to this one resource group only (Step 6).</div>
       </Step>
 
       <Step n={2} title="Create the custom role">
@@ -374,6 +336,7 @@ export default function FlInfraSetup() {
           <li>Paste this inside <code>"actions": []</code>:</li>
         </ol>
         <CodeBlock text={ROLE_ACTIONS} />
+        <p>The FL machine gets a public IP and a firewall that only opens the ports FL needs (SSH 22 and 50054).</p>
         <ol start={6}>
           <li>Click <strong>Save</strong>, then <strong>Review + create</strong>, then <strong>Create</strong>.</li>
           <li>Wait about 5 minutes.</li>
@@ -433,8 +396,8 @@ export default function FlInfraSetup() {
           portal), choose <strong>Bash</strong> and run this. Replace the three <code>&lt;...&gt;</code> values with the IDs
           and secret you saved in Steps 4 and 5.
           <CodeBlock text={TOKEN_CMD} />
-          The long text it prints (it starts with <code>eyJ...</code>) is your token. Paste only the token into the signing form. Your subscription and resource group are
-          taken from what you saved above.
+          The long text it prints (it starts with <code>eyJ...</code>) is your token. Paste only the token into the signing form. P3DX uses it to find your resource
+          group and creates {VM_NAME} there with the size you saved.
         </div>
       </div>
 

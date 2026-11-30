@@ -258,7 +258,7 @@ export default function ContractSignRequests({ token }) {
                                     How do I get a token?
                                   </Link>
                                   <div style={{ fontSize: "12px", color: "var(--text-light)" }}>
-                                    Your Azure machine and resource group are taken from your FL Azure setup.
+                                    Your Azure machine size is taken from your FL Azure setup.
                                   </div>
                                 </>
                               ) : null}
