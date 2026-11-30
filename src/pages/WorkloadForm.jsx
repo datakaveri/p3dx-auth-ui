@@ -342,7 +342,7 @@ export default function WorkloadForm() {
       // datasets selected there's no single "the" data URL for the run
       // form below, so take the first one (same as the first selected
       // dataset feeding startTeeSession further down).
-      setDatasetUrl(contract?.parties?.data_providers?.[0]?.data_url || "");
+      setDatasetUrl(contract?.parties?.data_providers?.[0]?.dataset_url || "");
     } catch (err) {
       setError(err.message || "Consent request generation failed");
     } finally {
@@ -443,9 +443,9 @@ export default function WorkloadForm() {
           const live = await getLiveContract(token, contractIdForSignatures);
           if (!cancelled && live && consentExpiryKey(live) !== consentExpiryKey(generatedContractRef.current)) {
             setGeneratedContract(live);
-            const set = (live.parties?.data_providers || []).filter(dp => dp.constraints?.consent_valid_until);
-            setConsentExpiryNotice(set.length
-              ? set.map(dp => `${dp.name || dp.id} set consent to expire on ${new Date(dp.constraints.consent_valid_until).toLocaleString()}`).join("; ")
+            const until = live.validity?.valid_until;
+            setConsentExpiryNotice(until
+              ? `A data provider brought consent to an end on ${new Date(until).toLocaleString()}`
                 + " — the consent request was updated and re-sent to the data providers for signature."
               : null);
           }
@@ -1102,9 +1102,8 @@ export default function WorkloadForm() {
   );
 }
 
-// Each data provider's consent expiry on c, as one comparable string.
+// c's consent end (validity.valid_until, which a data provider can bring
+// earlier), as a comparable string.
 function consentExpiryKey(c) {
-  return (c?.parties?.data_providers || [])
-    .map(dp => `${dp.id}:${dp.constraints?.consent_valid_until || ""}`)
-    .join("|");
+  return c?.validity?.valid_until || "";
 }

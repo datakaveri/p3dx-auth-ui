@@ -59,7 +59,7 @@ export async function getMe(token) {
   };
 }
 
-export async function notifyProviders(selectedProviders, requestedProviders, outputOwnerId, submissionId, token, willingProviders = []) {
+export async function notifyProviders(selectedProviders, requestedProviders, outputOwnerId, submissionId, token, willingProviders = [], minVcpus = undefined) {
   const res = await authFetch(`${GOV_URL}/me/fl/notify-providers`, {
     method: "POST",
     headers: {
@@ -72,6 +72,7 @@ export async function notifyProviders(selectedProviders, requestedProviders, out
       willing_providers: willingProviders,
       output_owner_id: outputOwnerId,
       submission_id: submissionId,
+      min_vcpus: minVcpus,
       notified_at: new Date().toISOString(),
     }),
   });
@@ -112,17 +113,17 @@ export async function listFlDatasets(token) {
   return data;
 }
 
-// Checks the owner's picked datasets against their configuration (Max vCPUs).
+// Checks the owner's picked datasets against their configuration (Min vCPUs required).
 // gov_layer notifies each out-of-constraint dataset's provider and returns
 // { status, matching, mismatched (each with a reason), unknown }.
-export async function checkFlDatasets(submissionId, maxVcpus, datasetIds, token) {
+export async function checkFlDatasets(submissionId, minVcpus, datasetIds, token) {
   const res = await authFetch(`${GOV_URL}/me/fl/check-datasets`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ submission_id: submissionId, max_vcpus: maxVcpus, dataset_ids: datasetIds }),
+    body: JSON.stringify({ submission_id: submissionId, min_vcpus: minVcpus, dataset_ids: datasetIds }),
   });
   const data = await parseJsonSafe(res);
   if (!res.ok || data?.status === "FAILED") {
@@ -132,7 +133,7 @@ export async function checkFlDatasets(submissionId, maxVcpus, datasetIds, token)
 }
 
 // The caller's own Projects list — fl-orchestrator sees every project,
-// anyone else sees only their own (as output owner).
+// anyone else the ones they own the output of or are a data provider on.
 export async function getMyProjects(token) {
   const res = await authFetch(`${GOV_URL}/me/projects`, {
     headers: {
@@ -178,19 +179,6 @@ export async function respondToNotification(notificationId, response, message, t
   return data;
 }
 
-// Output owner: data providers removed from an FL session for declining to
-// participate a second time ([{ username, reason, removed_at }]).
-export async function getRemovedProviders(submissionId, token) {
-  const res = await authFetch(`${GOV_URL}/sessions/${encodeURIComponent(submissionId)}/removed-providers`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await parseJsonSafe(res);
-  if (!res.ok || data?.status === "FAILED") {
-    throw buildHttpError(res, data, "Failed to load removed providers");
-  }
-  return data?.removed_providers || [];
-}
-
 // Output owner: send the final participant roster (who's willing + who was
 // selected) to the selected providers, after the consent round.
 export async function notifyRoster(selectedProviders, willingProviders, outputOwnerId, submissionId, token) {
@@ -218,7 +206,7 @@ export async function notifyRoster(selectedProviders, willingProviders, outputOw
 // Queues the request for the fl-orchestrator operator (see
 // pages/fl_orchestrator/FL_Orchestrator.jsx) rather than starting it directly - the owner
 // just gets a "requested, waiting" result back.
-export async function queueFlSession(submissionId, participatingProviders, vmName, token) {
+export async function queueFlSession(submissionId, participatingProviders, token) {
   const res = await authFetch(`${GOV_URL}/me/fl/queue-session`, {
     method: "POST",
     headers: {
@@ -228,7 +216,6 @@ export async function queueFlSession(submissionId, participatingProviders, vmNam
     body: JSON.stringify({
       submission_id: submissionId,
       participating_providers: participatingProviders,
-      vm_name: vmName,
     }),
   });
   const data = await parseJsonSafe(res);
@@ -323,7 +310,7 @@ export async function startFlSession(submissionId, azureToken, participatingProv
 }
 
 // Data provider: re-enter the P3DX password to authorize this session's
-// client VM. The password goes only to p3dx-aaa, which hands the resulting
+// client VM. The password goes only to gov_layer, which hands the resulting
 // VM token straight to the orchestrator - the browser only ever gets back
 // an opaque credential_id to pass on to triggerAutoProvision.
 export async function issueVmCredential(submissionId, password, token) {
@@ -417,7 +404,46 @@ export async function getNotificationResponses(token) {
 // Returns a function that closes the stream.
 const STREAM_RETRY_MS = 5000;
 
-export function subscribeToNotifications({ onOpen, onNotification, onError }) {
+// The stream is held open for as long as a page is, and browsers allow only
+// 6 HTTP/1.1 connections per host across ALL tabs — one stream per tab soon
+// starves every other gov_layer call. So only one tab per user holds the
+// stream (a Web Lock picks it; the next tab takes over when it closes) and
+// relays each nudge to the other tabs over a BroadcastChannel.
+export function subscribeToNotifications({ key = "default", onOpen, onNotification, onError }) {
+  if (typeof navigator === "undefined" || !navigator.locks || typeof BroadcastChannel === "undefined") {
+    return openNotificationStream({ onOpen, onNotification, onError });
+  }
+  const name = `p3dx-notification-stream:${key}`;
+  const channel = new BroadcastChannel(name);
+  channel.onmessage = (e) => {
+    if (e.data === "notification") onNotification?.();
+  };
+  const lockAbort = new AbortController();
+  let closeStream = null;
+  let releaseLock = null;
+  navigator.locks
+    .request(name, { signal: lockAbort.signal }, () =>
+      new Promise((resolve) => {
+        releaseLock = resolve;
+        closeStream = openNotificationStream({
+          onOpen,
+          onNotification: () => {
+            onNotification?.();
+            channel.postMessage("notification");
+          },
+          onError,
+        });
+      }))
+    .catch(() => {}); // AbortError: closed while still waiting for the lock
+  return () => {
+    lockAbort.abort();
+    closeStream?.();
+    releaseLock?.();
+    channel.close();
+  };
+}
+
+function openNotificationStream({ onOpen, onNotification, onError }) {
   let closed = false;
   let controller = null;
   let retryTimer = null;
@@ -466,4 +492,31 @@ export function subscribeToNotifications({ onOpen, onNotification, onError }) {
     clearTimeout(retryTimer);
     controller?.abort();
   };
+}
+
+// Dismiss a notification server-side (persists; it no longer comes back).
+export async function dismissNotification(notificationId, token) {
+  const res = await authFetch(`${GOV_URL}/me/notifications/${encodeURIComponent(notificationId)}/dismiss`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok || data?.status === "FAILED") {
+    throw buildHttpError(res, data, "Failed to dismiss notification");
+  }
+  return data;
+}
+
+// The caller's notification history: answers (accepted/declined) and dismissals.
+// Returns { status, entries }.
+export async function getNotificationAudit(token) {
+  const res = await authFetch(`${GOV_URL}/me/audit/notifications`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok || data?.status === "FAILED") {
+    throw buildHttpError(res, data, "Failed to load notification history");
+  }
+  return data;
 }

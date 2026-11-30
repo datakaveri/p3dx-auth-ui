@@ -66,17 +66,19 @@ export default function DpdpConsentNotice({ contract, requestedBy, acknowledged,
   const [showRaw, setShowRaw] = useState(false);
   if (!contract) return null;
 
-  const { parties = {}, lifecycle = {}, workload } = contract;
+  const { parties = {}, validity = {}, workload } = contract;
   const technique = contract.technique || "—";
-  const consumer = parties.user?.name || parties.user?.id || requestedBy || "—";
+  const consumer = parties.compute_user?.name || parties.compute_user?.id || requestedBy || "—";
   const datasets = parties.data_providers || [];
   const isTEE = contract.technique === "TEE";
   const appProviders = isTEE ? [] : parties.application_providers || [];
   const infraProviders = isTEE ? [] : parties.infra_providers || [];
-  const validFrom = formatDate(lifecycle.valid_from);
-  const validUntil = formatDate(lifecycle.valid_until);
+  // Consent runs from the contract's creation to validity.valid_until, which
+  // a data provider can bring earlier (one window for every party).
+  const validFrom = formatDate(validity.created_at);
+  const validUntil = formatDate(validity.valid_until);
   const purpose = contract.purpose || contract.purpose_description
-    || defaultPurpose(contract.technique, consumer, datasets.map(dp => dp.dataset_name || dp.dataset_id).filter(Boolean));
+    || defaultPurpose(contract.technique, consumer, datasets.map(dp => dp.dataset_name || dp.cat_id).filter(Boolean));
 
   return (
     <div className="dpdp-notice">
@@ -115,17 +117,13 @@ export default function DpdpConsentNotice({ contract, requestedBy, acknowledged,
           <ul className="dpdp-list">
             {datasets.map((dp, i) => (
               <li key={dp.id || i}>
-                <strong>{dp.dataset_name || dp.dataset_id || "Unnamed dataset"}</strong>
-                {dp.dataset_version ? ` (version ${dp.dataset_version})` : ""}
-                {dp.name ? ` from ${dp.name}` : ""}
-                {/* {dp.constraints?.accessibility_level ? `. Access level: ${dp.constraints.accessibility_level}` : ""} */}
+                <strong>{dp.dataset_name || dp.cat_id || "Unnamed dataset"}</strong>
+                {dp.prov_name ? ` from ${dp.prov_name}` : ""}
                 {/* Consent notice never says PUBLIC — shown as PRIVATE instead
-                    (display only; the contract's own accessibility_level is untouched). */}
-                {dp.constraints?.accessibility_level
-                  ? `. Access level: ${dp.constraints.accessibility_level.toUpperCase() === "PUBLIC" ? "PRIVATE" : dp.constraints.accessibility_level}`
+                    (display only; the contract's own dataset_visibility is untouched). */}
+                {dp.dataset_visibility
+                  ? `. Access level: ${dp.dataset_visibility.toUpperCase() === "PUBLIC" ? "PRIVATE" : dp.dataset_visibility}`
                   : ""}
-                {(dp.constraints?.restricted_to || []).length ? `. Restricted to: ${dp.constraints.restricted_to.join(", ")}` : ""}
-                {dp.constraints?.consent_valid_until ? `. Consent expires: ${formatDate(dp.constraints.consent_valid_until)}` : ""}
               </li>
             ))}
           </ul>
@@ -142,6 +140,13 @@ export default function DpdpConsentNotice({ contract, requestedBy, acknowledged,
           {workload?.image ? (
             <li><strong>Program that will run:</strong> <span className="cpm-field__value--mono">{workload.image}</span></li>
           ) : null}
+          {contract.fl_config ? (
+            <li>
+              <strong>Training settings:</strong> {contract.fl_config.num_rounds} rounds, {contract.fl_config.local_epochs} local
+              {contract.fl_config.local_epochs === 1 ? " pass" : " passes"} over your data per round, learning rate{" "}
+              {contract.fl_config.learning_rate}, batch size {contract.fl_config.batch_size}
+            </li>
+          ) : null}
           <li>Your data will be used only for this purpose and only under this contract.</li>
         </ul>
       </Section>
@@ -150,15 +155,9 @@ export default function DpdpConsentNotice({ contract, requestedBy, acknowledged,
         <ul className="dpdp-list">
           <li>
             {validFrom || validUntil
-              ? <>Valid from <strong>{validFrom || "signing"}</strong> until <strong>{validUntil || "the session ends"}</strong>.</>
+              ? <>Valid from <strong>{validFrom || "signing"}</strong> until <strong>{validUntil || "the session ends"}</strong>; no run starts after it.</>
               : <Missing>No validity period is set in this contract.</Missing>}
           </li>
-          {datasets.filter(dp => dp.constraints?.consent_valid_until).map((dp, i) => (
-            <li key={`exp-${dp.id || i}`}>
-              Consent from <strong>{dp.name || dp.id}</strong> for {dp.dataset_name || "their dataset"} expires on{" "}
-              <strong>{formatDate(dp.constraints.consent_valid_until)}</strong>; no run starts after it.
-            </li>
-          ))}
         </ul>
       </Section>
 
