@@ -73,7 +73,7 @@ function formatExpiry(expiresAt) {
 // skip straight to provisioning instead of asking again here.
 // A data-provider VM tied to a session (submissionId) additionally needs a VM
 // credential first: the provider re-enters their P3DX password, which goes
-// only to the controlplane; the browser gets back just a credential_id that is passed
+// only to gov_layer; the browser gets back just a credential_id that is passed
 // on to auto-create. Until then nothing auto-starts.
 // resumeToken re-attaches to an existing run (page refresh / reopened run
 // page): no auto-create and no credential step, just the stream + key download.
