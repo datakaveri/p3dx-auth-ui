@@ -19,7 +19,7 @@ export default function ContractSignRequests({ token }) {
   const [notice, setNotice] = useState(null);
   const [expanded, setExpanded] = useState(null);
   const [keyFiles, setKeyFiles] = useState({});
-  // FL only: per-row Azure details (notification id -> { sub, rg, token })
+  // FL only: per-row Azure details (notification id -> { token })
   const [azure, setAzure] = useState({});
   const setAzureField = (id, field, value) =>
     setAzure(a => ({ ...a, [id]: { ...a[id], [field]: value } }));
@@ -133,13 +133,10 @@ export default function ContractSignRequests({ token }) {
       return;
     }
     const az = azure[n.id] || {};
-    const azSub = (az.sub || "").trim();
-    const azRg = (az.rg || "").trim();
     const azToken = (az.token || "").trim();
     if (p.technique === "FL") {
       const fail = text => setRowMessage(m => ({ ...m, [n.id]: { error: true, text } }));
-      if (!azSub || !azRg || !azToken) return fail("Enter your Azure subscription ID, resource group and session access token");
-      if (!GUID_RE.test(azSub)) return fail("Azure subscription ID must be a GUID like 00000000-0000-0000-0000-000000000000");
+      if (!azToken) return fail("Enter your session access token");
       if (azToken.split(".").length !== 3) return fail("The session access token should have 3 parts separated by dots (it starts with eyJ)");
     }
     setBusyId(n.id);
@@ -153,7 +150,7 @@ export default function ContractSignRequests({ token }) {
         contractHash: p.contract_hash,
         signature,
         ...(p.technique === "FL"
-          ? { azureSubscriptionId: azSub, azureResourceGroup: azRg, azureAccessToken: azToken }
+          ? { azureAccessToken: azToken }
           : {}),
       });
       // The short-lived token is not kept once it has been sent.
@@ -244,24 +241,6 @@ export default function ContractSignRequests({ token }) {
                                 <>
                                   <input
                                     className="input"
-                                    placeholder="Azure subscription ID"
-                                    aria-label="Azure subscription ID"
-                                    autoComplete="off"
-                                    disabled={busyId === n.id}
-                                    value={azure[n.id]?.sub || ""}
-                                    onChange={e => setAzureField(n.id, "sub", e.target.value)}
-                                  />
-                                  <input
-                                    className="input"
-                                    placeholder="Resource group"
-                                    aria-label="Resource group"
-                                    autoComplete="off"
-                                    disabled={busyId === n.id}
-                                    value={azure[n.id]?.rg || ""}
-                                    onChange={e => setAzureField(n.id, "rg", e.target.value)}
-                                  />
-                                  <input
-                                    className="input"
                                     type="password"
                                     placeholder="Session access token"
                                     aria-label="Session access token"
@@ -276,8 +255,11 @@ export default function ContractSignRequests({ token }) {
                                     state={{ returnTo: location.pathname }}
                                     style={{ fontSize: "13px" }}
                                   >
-                                    How do I get these?
+                                    How do I get a token?
                                   </Link>
+                                  <div style={{ fontSize: "12px", color: "var(--text-light)" }}>
+                                    Your Azure machine and resource group are taken from your FL Azure setup.
+                                  </div>
                                 </>
                               ) : null}
                               <input
@@ -374,8 +356,6 @@ export default function ContractSignRequests({ token }) {
     </div>
   );
 }
-
-const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // An ISO time as a datetime-local input value in the viewer's time zone.
 function toLocalInput(iso) {

@@ -197,16 +197,9 @@ export default function FederatedLearningDashboard() {
                   <button
                     className="btn btn-primary"
                     type="button"
-                    onClick={() => navigate("/app/services/infra-policy", { state: { returnTo: location.pathname } })}
-                  >
-                    Upload Infra
-                  </button>
-                  <button
-                    className="btn btn-secondary"
-                    type="button"
                     onClick={() => navigate("/app/services/fl/infra-setup", { state: { returnTo: location.pathname } })}
                   >
-                    Azure setup steps
+                    Upload Infra
                   </button>
                 </div>
               </>
@@ -221,7 +214,7 @@ export default function FederatedLearningDashboard() {
                     type="button"
                     onClick={() => navigate("/app/services/fl/infra-setup", { state: { returnTo: location.pathname } })}
                   >
-                    Azure setup steps
+                    Edit Azure machine &amp; steps
                   </button>
                   <button
                     className="btn btn-secondary"

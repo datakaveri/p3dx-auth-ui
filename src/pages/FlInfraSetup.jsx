@@ -1,13 +1,38 @@
-import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import { listMyInfraPolicies, submitPolicy } from "../api/policies";
+import { getInfrastructureDetails } from "../api/roleRequests";
+import { getClassesForProvider, getSizesForClass, getSizeByName } from "../data/instanceSizeData";
 import "../styles/notifications.css";
 
 export const VM_NAME = "FL-VM";
-export const VM_SIZE = "Standard_B2s_v2";
+export const DEFAULT_VM_CLASS = "B";
+export const DEFAULT_VM_SIZE = "Standard_B2s_v2";
 export const ROLE_NAME = "VM Create Delete Only";
 export const APP_NAME = "p3dx-fl-vm-creator";
 export const RG_SUGGESTION = "p3dx-fl-rg";
 const POLICY_NAME = "P3DX FL VM restriction";
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RG_RE = /^[-\w._()]{1,90}$/;
+
+// Same helpers as InfraPolicyForm.jsx (gov_layer derives the same provider id).
+function slugify(s) {
+  return String(s || "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+}
+
+// infra-<YYYYMMDD>-<8-char base36>
+function generateInfraId() {
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
+  const limit = 256 - (256 % alphabet.length);
+  let suffix = "";
+  const buf = new Uint8Array(1);
+  while (suffix.length < 8) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) suffix += alphabet[buf[0] % alphabet.length];
+  }
+  return `infra-${datePart}-${suffix}`;
+}
 
 const ROLE_ACTIONS = `"Microsoft.Resources/subscriptions/resourceGroups/read",
 "Microsoft.Resources/deployments/*",
@@ -28,7 +53,7 @@ const ROLE_ACTIONS = `"Microsoft.Resources/subscriptions/resourceGroups/read",
 "Microsoft.Network/networkInterfaces/delete",
 "Microsoft.Network/networkInterfaces/join/action"`;
 
-const POLICY_RULE = `{
+const policyRule = vmSize => `{
   "mode": "Indexed",
   "policyRule": {
     "if": {
@@ -36,7 +61,7 @@ const POLICY_RULE = `{
         { "field": "type", "equals": "Microsoft.Compute/virtualMachines" },
         { "anyOf": [
           { "field": "name", "notEquals": "${VM_NAME}" },
-          { "field": "Microsoft.Compute/virtualMachines/sku.name", "notEquals": "${VM_SIZE}" }
+          { "field": "Microsoft.Compute/virtualMachines/sku.name", "notEquals": "${vmSize}" }
         ]}
       ]
     },
@@ -94,8 +119,26 @@ function Step({ n, title, children }) {
 }
 
 export default function FlInfraSetup() {
+  const { user, token } = useOutletContext();
   const navigate = useNavigate();
   const location = useLocation();
+
+  const hasInfraRole = useMemo(() => (user?.roles || []).includes("infra_provider"), [user]);
+
+  const [vmClass, setVmClass] = useState(DEFAULT_VM_CLASS);
+  const [vmSize, setVmSize] = useState(DEFAULT_VM_SIZE);
+  const [subscriptionId, setSubscriptionId] = useState("");
+  const [resourceGroup, setResourceGroup] = useState("");
+  // Reused on save so the new policy supersedes the saved one.
+  const [existingInfraId, setExistingInfraId] = useState(null);
+  const [loadingExisting, setLoadingExisting] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState(null);
+
+  const size = getSizeByName("azure", vmClass, vmSize);
+  const sizeName = vmSize || DEFAULT_VM_SIZE;
+  const policyRuleText = useMemo(() => policyRule(sizeName), [sizeName]);
 
   useEffect(() => {
     if (location.hash === "#token") {
@@ -103,13 +146,103 @@ export default function FlInfraSetup() {
     }
   }, [location.hash]);
 
+  // Prefill from the provider's saved FL Azure machine, if any. The list only
+  // has summaries, so each Azure entry's detail (rules.infrastructure) is read
+  // and the one with an `azure` block is used.
+  useEffect(() => {
+    if (!token || !hasInfraRole) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const list = await listMyInfraPolicies(token);
+        const candidates = (Array.isArray(list?.data) ? list.data : []).filter(i => i.provider === "azure");
+        for (const item of candidates) {
+          const res = await getInfrastructureDetails(token, item.item_id);
+          const infra = res?.infrastructure;
+          if (res?.status !== "SUCCESS" || !infra?.azure) continue;
+          if (cancelled) return;
+          setExistingInfraId(item.item_id);
+          if (infra.capacity?.instance_class) setVmClass(infra.capacity.instance_class);
+          setVmSize(infra.azure.vm_size || infra.capacity?.instance_size || DEFAULT_VM_SIZE);
+          setSubscriptionId(infra.azure.subscription_id || "");
+          setResourceGroup(infra.azure.resource_group || "");
+          break;
+        }
+      } catch {
+        /* prefill is best-effort: the form still works blank */
+      } finally {
+        if (!cancelled) setLoadingExisting(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [token, hasInfraRole]);
+
+  const sub = subscriptionId.trim();
+  const rg = resourceGroup.trim();
+  const subInvalid = sub !== "" && !GUID_RE.test(sub);
+  const rgInvalid = rg !== "" && !RG_RE.test(rg);
+  const canSave = hasInfraRole && !saving && !loadingExisting && !!size && GUID_RE.test(sub) && RG_RE.test(rg);
+
+  const save = async () => {
+    if (!canSave) return;
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const infraId = existingInfraId || generateInfraId();
+      const who = user.username || user.email;
+      await submitPolicy(token, {
+        policyId: `policy-infra-${crypto.randomUUID()}`,
+        itemId: infraId,
+        issuedBy: who,
+        provider_id: `provider-${slugify(who)}`,
+        provider_email: user.email,
+        rules: {
+          policy_type: "infra-provider",
+          infrastructure: {
+            id: infraId,
+            name: "FL Azure VM",
+            region: "",
+            platform: { provider: "azure", deployment_model: "vm", execution_environment: "" },
+            capacity: {
+              cpu_cores: size.vcpus,
+              ram_mb: size.ramGib * 1024,
+              storage_gb: 0,
+              node_count: 1,
+              sgx_node_count: 0,
+              max_concurrent_jobs: 1,
+              instance_class: vmClass,
+              instance_size: vmSize,
+            },
+            azure: { subscription_id: sub, resource_group: rg, vm_name: VM_NAME, vm_size: vmSize },
+          },
+          allowed_techniques: ["FL"],
+          allowed_roles: [],
+          allowed_actions: ["provision", "terminate"],
+          allow_remote_provisioning: true,
+          allow_ephemeral_execution: true,
+          restricted_to: [],
+        },
+      });
+      setExistingInfraId(infraId);
+      setSaved(true);
+    } catch (e) {
+      setError(e?.message || "Saving failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const formDisabled = !hasInfraRole || saving;
+  const hint = { fontSize: "12px", color: "var(--text-light)", marginTop: "4px" };
+
   return (
     <div>
       <div className="page-header">
         <div className="page-header-title">
           <h3 className="section-title" style={{ marginBottom: 0 }}>Azure setup for federated learning</h3>
           <div style={{ color: "var(--text-light)", fontSize: "14px" }}>
-            A one-time setup in your own Azure account.
+            Save your machine and Azure details once, then follow the steps.
           </div>
         </div>
         <div className="page-header-actions">
@@ -126,8 +259,101 @@ export default function FlInfraSetup() {
 
       <div className="card" style={{ marginBottom: "18px", fontSize: "14px", lineHeight: 1.6 }}>
         This setup lets P3DX create and delete <strong>only one VM</strong>, named <strong>{VM_NAME}</strong> of size{" "}
-        <strong>{VM_SIZE}</strong>, inside <strong>one resource group</strong> in your Azure. It can't touch anything else.
+        <strong>{sizeName}</strong>, inside <strong>one resource group</strong> in your Azure. It can't touch anything else.
         You do this <strong>once</strong>. A short-lived token is given per session when you sign the contract.
+      </div>
+
+      <div className="card" style={{ marginBottom: "18px" }}>
+        <h3 className="section-title" style={{ marginTop: 0 }}>Your machine and Azure details</h3>
+        {!hasInfraRole ? (
+          <div className="error-message" style={{ marginBottom: "12px" }}>
+            You need the Infrastructure Provider role to save this.{" "}
+            <Link to="/app/role-request">Request the role</Link>
+          </div>
+        ) : null}
+        {error ? <div className="error-message" style={{ marginBottom: "12px" }}>{error}</div> : null}
+        {saved ? (
+          <div className="result-success-banner">
+            <div className="result-success-text"><b>Saved.</b> <span>You can now take part in FL sessions.</span></div>
+          </div>
+        ) : null}
+
+        <div style={{ fontWeight: 600, marginBottom: "8px" }}>Your machine</div>
+        <div className="grid">
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Class</label>
+            <select
+              className="select"
+              value={vmClass}
+              onChange={e => { setVmClass(e.target.value); setVmSize(""); setSaved(false); }}
+              disabled={formDisabled}
+            >
+              <option value="">Select a class...</option>
+              {getClassesForProvider("azure").map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Size</label>
+            <select
+              className="select"
+              value={vmSize}
+              onChange={e => { setVmSize(e.target.value); setSaved(false); }}
+              disabled={formDisabled || !vmClass}
+            >
+              <option value="">Select a size...</option>
+              {getSizesForClass("azure", vmClass).map(sz => (
+                <option key={sz.name} value={sz.name}>{sz.name}</option>
+              ))}
+            </select>
+            {size ? (
+              <div style={hint}>{size.vcpus} vCPUs, {size.ramGib} GiB RAM</div>
+            ) : null}
+          </div>
+        </div>
+
+        <div style={{ fontWeight: 600, margin: "16px 0 8px" }}>Azure details</div>
+        <div className="grid">
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Subscription ID</label>
+            <input
+              className="input"
+              placeholder="00000000-0000-0000-0000-000000000000"
+              autoComplete="off"
+              disabled={formDisabled}
+              value={subscriptionId}
+              onChange={e => { setSubscriptionId(e.target.value); setSaved(false); }}
+            />
+            {subInvalid ? (
+              <div className="error-message" style={{ marginTop: "4px" }}>Must be a GUID like 00000000-0000-0000-0000-000000000000</div>
+            ) : (
+              <div style={hint}>From Step 1 below.</div>
+            )}
+          </div>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Resource group</label>
+            <input
+              className="input"
+              placeholder={RG_SUGGESTION}
+              autoComplete="off"
+              disabled={formDisabled}
+              value={resourceGroup}
+              onChange={e => { setResourceGroup(e.target.value); setSaved(false); }}
+            />
+            {rgInvalid ? (
+              <div className="error-message" style={{ marginTop: "4px" }}>Use 1 to 90 letters, digits, hyphens, underscores, periods or parentheses</div>
+            ) : (
+              <div style={hint}>The name you chose in Step 1 below.</div>
+            )}
+          </div>
+        </div>
+
+        <div style={{ marginTop: "16px" }}>
+          <button className="btn btn-primary" type="button" style={{ width: "auto" }} disabled={!canSave} onClick={save}>
+            {saving ? "Saving..." : existingInfraId ? "Update" : "Save"}
+          </button>
+        </div>
       </div>
 
       <Step n={1} title="Create the resource group">
@@ -135,7 +361,7 @@ export default function FlInfraSetup() {
           <li>In the Azure portal open <strong>Resource groups</strong> and click <strong>+ Create</strong>.</li>
           <li>Choose your <strong>Subscription</strong>, a <strong>Resource group</strong> name (we suggest <code>{RG_SUGGESTION}</code>) and a <strong>Region</strong>.</li>
           <li>Click <strong>Review + create</strong>, then <strong>Create</strong>.</li>
-          <li>Save your <strong>Subscription ID</strong> and the <strong>resource group name</strong>. You will need them at contract signing.</li>
+          <li>Enter your <strong>Subscription ID</strong> and the <strong>resource group name</strong> in the form above and save.</li>
         </ol>
       </Step>
 
@@ -160,7 +386,7 @@ export default function FlInfraSetup() {
           <li><strong>Definition location</strong>: your subscription. Name: <code>{POLICY_NAME}</code>. Category: <strong>Compute</strong> (use existing).</li>
           <li>Paste this into <strong>Policy rule</strong>:</li>
         </ol>
-        <CodeBlock text={POLICY_RULE} />
+        <CodeBlock text={policyRuleText} />
         <ol start={4}>
           <li>Click <strong>Save</strong>.</li>
           <li>On the definition click <strong>Assign policy</strong>. For <strong>Scope</strong>, pick your subscription <em>and</em> the resource group from Step 1.</li>
@@ -168,7 +394,7 @@ export default function FlInfraSetup() {
         </ol>
         <div>
           In plain words: any VM in that group that is not named <strong>{VM_NAME}</strong>, or is not of size{" "}
-          <strong>{VM_SIZE}</strong>, is blocked. It can take up to 30 minutes to start working.
+          <strong>{sizeName}</strong>, is blocked. It can take up to 30 minutes to start working.
         </div>
       </Step>
 
@@ -207,8 +433,8 @@ export default function FlInfraSetup() {
           portal), choose <strong>Bash</strong> and run this. Replace the three <code>&lt;...&gt;</code> values with the IDs
           and secret you saved in Steps 4 and 5.
           <CodeBlock text={TOKEN_CMD} />
-          The long text it prints (it starts with <code>eyJ...</code>) is your token. Paste it, with your{" "}
-          <strong>Subscription ID</strong> and <strong>resource group name</strong>, into the signing form.
+          The long text it prints (it starts with <code>eyJ...</code>) is your token. Paste only the token into the signing form. Your subscription and resource group are
+          taken from what you saved above.
         </div>
       </div>
 
