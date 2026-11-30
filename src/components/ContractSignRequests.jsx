@@ -32,7 +32,7 @@ export default function ContractSignRequests({ token }) {
   useEffect(() => {
     setAckDraft(Boolean(expanded && noticeAck[expanded]));
     const n = requests.find(r => r.id === expanded);
-    const current = ownParty(n)?.constraints?.consent_valid_until;
+    const current = n?.payload?.contract?.validity?.valid_until;
     setExpiryDraft(current ? toLocalInput(current) : "");
     setExpiryError(null);
   }, [expanded]);
@@ -45,7 +45,7 @@ export default function ContractSignRequests({ token }) {
   const saveNotice = async n => {
     if (expiryBusy) return;
     const p = n.payload || {};
-    const current = ownParty(n)?.constraints?.consent_valid_until;
+    const current = p.contract?.validity?.valid_until;
     const expiryChanged = Boolean(expiryDraft) && expiryDraft !== (current ? toLocalInput(current) : "");
     if (!expiryChanged) {
       setNoticeAck(a => ({ ...a, [n.id]: true }));
@@ -287,7 +287,7 @@ export default function ContractSignRequests({ token }) {
                             value={expiryDraft}
                             min={toLocalInput(new Date().toISOString())}
                             max={(() => {
-                              const end = p.contract?.lifecycle?.requested_valid_until || p.contract?.lifecycle?.valid_until;
+                              const end = p.contract?.validity?.valid_until;
                               return end ? toLocalInput(end) : undefined;
                             })()}
                             onChange={e => setExpiryDraft(e.target.value)}
@@ -312,13 +312,6 @@ export default function ContractSignRequests({ token }) {
       })()}
     </div>
   );
-}
-
-// The caller's own data-provider party on a sign request's contract (the
-// request is addressed to that party's provider_id).
-function ownParty(n) {
-  const p = n?.payload || {};
-  return (p.contract?.parties?.data_providers || []).find(dp => dp.id === p.provider_id);
 }
 
 // An ISO time as a datetime-local input value in the viewer's time zone.

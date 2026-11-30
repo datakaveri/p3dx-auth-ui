@@ -108,7 +108,8 @@ export default function ContractPreviewModal({ open, contract, onClose, onEdit, 
     }
   };
 
-  const { parties = {}, lifecycle = {}, session_info: sessionInfo = {} } = contract;
+  const { parties = {}, validity = {} } = contract;
+  const consumer = parties.compute_user;
   const dataProviders = parties.data_providers || [];
   // The TEE flow has no application or infrastructure provider, so their
   // cards are hidden for TEE (still present in the raw JSON).
@@ -152,13 +153,12 @@ export default function ContractPreviewModal({ open, contract, onClose, onEdit, 
             )}
           </section>
 
-          {/* Lifecycle */}
+          {/* Validity: from creation until valid_until (a data provider can only bring it earlier) */}
           <section className="cpm-section">
-            <div className="cpm-section__title"><Clock size={13} style={{ marginRight: 6, verticalAlign: -2 }} />Lifecycle</div>
+            <div className="cpm-section__title"><Clock size={13} style={{ marginRight: 6, verticalAlign: -2 }} />Validity</div>
             <div className="grid">
-              <Field label="Created" value={formatDate(lifecycle.created_at)} />
-              <Field label="Valid From" value={formatDate(lifecycle.valid_from)} />
-              <Field label="Valid Until" value={formatDate(lifecycle.valid_until)} />
+              <Field label="Created" value={formatDate(validity.created_at)} />
+              <Field label="Valid Until" value={formatDate(validity.valid_until)} />
             </div>
           </section>
 
@@ -179,27 +179,24 @@ export default function ContractPreviewModal({ open, contract, onClose, onEdit, 
           <section className="cpm-section">
             <div className="cpm-section__title"><Users size={13} style={{ marginRight: 6, verticalAlign: -2 }} />Parties</div>
 
-            {parties.user && (
+            {consumer && (
               <PartyCard icon={<Users size={14} />} title="Consumer">
-                <Field label="ID" value={parties.user.id} mono />
-                <Field label="Name" value={parties.user.name} />
+                <Field label="ID" value={consumer.id} mono />
+                <Field label="Name" value={consumer.name} />
                 <Field label="Technique" value={contract.technique} />
-                <SignedBadge signature={parties.user.signature} />
+                <Field label="Result URL" value={consumer.result_url} mono />
+                <SignedBadge signature={consumer.signature} />
               </PartyCard>
             )}
 
             {dataProviders.map((dp, i) => (
               <PartyCard key={dp.id || i} icon={<Database size={14} />} title={dataProviders.length > 1 ? `Data Provider ${i + 1}` : "Data Provider"}>
-                <Field label="Name" value={dp.name || "Unknown Data Provider"} />
+                <Field label="Name" value={dp.prov_name || "Unknown Data Provider"} />
                 <Field label="Dataset" value={dp.dataset_name} />
-                <Field label="Dataset Version" value={dp.dataset_version} />
-                <Field label="Data URL" value={dp.data_url} mono />
+                <Field label="Catalogue ID" value={dp.cat_id} mono />
+                <Field label="Dataset URL" value={dp.dataset_url} mono />
+                <Field label="Visibility" value={dp.dataset_visibility} />
                 <Field label="Key Resource Path" value={dp.trustee?.key_resource_path} mono />
-                <Constraints constraints={dp.constraints} />
-                <Field
-                  label="Consent Expires"
-                  value={dp.constraints?.consent_valid_until ? formatDate(dp.constraints.consent_valid_until) : "Not set (lasts until Valid Until)"}
-                />
                 <SignedBadge signature={dp.signature} />
               </PartyCard>
             ))}
@@ -293,13 +290,13 @@ export default function ContractPreviewModal({ open, contract, onClose, onEdit, 
             ))}
           </section>
 
-          {/* Session info */}
-          {(sessionInfo.id || sessionInfo.session_id || sessionInfo.requested_by) && (
+          {/* FL session */}
+          {(contract.session_id || contract.project_id) && (
             <section className="cpm-section">
               <div className="cpm-section__title">Session</div>
               <div className="grid">
-                <Field label="Session ID" value={sessionInfo.session_id} mono />
-                <Field label="Requested By" value={sessionInfo.requested_by} mono />
+                <Field label="Session ID" value={contract.session_id} mono />
+                <Field label="Project ID" value={contract.project_id} mono />
               </div>
             </section>
           )}
