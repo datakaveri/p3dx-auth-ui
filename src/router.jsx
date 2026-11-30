@@ -6,6 +6,7 @@ import UserDashboard from "./pages/UserDashboard";
 import FederatedLearningDashboard from "./pages/FederatedLearningDashboard";
 import RoleRequest from "./pages/RoleRequest";
 import FederatedLearning from "./pages/FederatedLearning";
+import FlInfraSetup from "./pages/FlInfraSetup";
 import FlOutput from "./pages/FlOutput";
 import FlOrchestrator from "./pages/FlOrchestrator";
 import FL_Orchestrator from "./pages/fl_orchestrator/FL_Orchestrator";
@@ -39,6 +40,7 @@ export const router = createBrowserRouter([
       { path: "projects", element: <ProjectsList /> },
       { path: "services/anon", element: <UserDashboard /> },
       { path: "services/fl", element: <FederatedLearningDashboard /> },
+      { path: "services/fl/infra-setup", element: <FlInfraSetup /> },
       { path: "services/fl/federated-learning", element: <FederatedLearning /> },
       { path: "services/fl/federated-learning/output/:submissionId", element: <FlOutput /> },
       { path: "services/fl/orchestrator", element: <FlOrchestrator /> },

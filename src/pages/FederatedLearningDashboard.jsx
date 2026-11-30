@@ -131,43 +131,6 @@ export default function FederatedLearningDashboard() {
         </div>
       </div>
 
-      {hasDataProvider && !hasInfraRole && (
-        <div className="card" style={{ marginBottom: "18px", borderLeft: "4px solid #e67e22" }}>
-          <h3 className="section-title" style={{ marginTop: 0 }}>Infra Provider Role Required</h3>
-          <div style={{ color: "var(--text-light)", fontSize: "14px", marginBottom: "12px" }}>
-            To take part in federated learning sessions you must also be an <strong>infra-provider</strong>,
-            because training runs on a VM you provide. Request the role, then fill the infrastructure form.
-            Until then, output owners can't select you for a session.
-          </div>
-          <button
-            className="btn btn-secondary"
-            type="button"
-            style={{ width: "auto" }}
-            onClick={() => navigate("/app/role-request")}
-          >
-            Request Infra Provider Role
-          </button>
-        </div>
-      )}
-
-      {hasDataProvider && hasInfraRole && hasInfraRegistration === false && (
-        <div className="card" style={{ marginBottom: "18px", borderLeft: "4px solid #e67e22" }}>
-          <h3 className="section-title" style={{ marginTop: 0 }}>Infrastructure Form Required</h3>
-          <div style={{ color: "var(--text-light)", fontSize: "14px", marginBottom: "12px" }}>
-            To take part in federated learning sessions, register the infrastructure you'll train on.
-            Until then, output owners can't select you for a session.
-          </div>
-          <button
-            className="btn btn-primary"
-            type="button"
-            style={{ width: "auto" }}
-            onClick={() => navigate("/app/services/infra-policy", { state: { returnTo: location.pathname } })}
-          >
-            Fill Infrastructure Form
-          </button>
-        </div>
-      )}
-
       {/* The FL-only Data Provider Form is gone: Upload Dataset (PolicyForm.jsx)
           is now the single data-provider form for every service. */}
       <div className="fl-card-grid">
@@ -202,6 +165,74 @@ export default function FederatedLearningDashboard() {
             >
               Request Data Provider Role
             </button>
+          </div>
+        )}
+
+        {hasDataProvider && (
+          <div className="card">
+            <h3 className="section-title" style={{ marginTop: 0 }}>Your Infrastructure</h3>
+            {!hasInfraRole ? (
+              <>
+                <div style={{ color: "var(--text-light)", fontSize: "14px", marginBottom: "12px" }}>
+                  Training runs on a VM in your own Azure account, so you need the Infrastructure Provider role.
+                  Until then, output owners can't select you for a session.
+                </div>
+                <button
+                  className="btn btn-secondary"
+                  type="button"
+                  onClick={() => navigate("/app/role-request")}
+                >
+                  Request Infrastructure Provider Role
+                </button>
+              </>
+            ) : hasInfraRegistration === null ? (
+              <div style={{ color: "var(--text-light)", fontSize: "14px" }}>Checking your infrastructure…</div>
+            ) : hasInfraRegistration === false ? (
+              <>
+                <div style={{ color: "var(--text-light)", fontSize: "14px", marginBottom: "12px" }}>
+                  Register your infrastructure and set up Azure access so P3DX can run training on a VM in your account.
+                  Until then, output owners can't select you for a session.
+                </div>
+                <div className="fl-card-actions">
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    onClick={() => navigate("/app/services/infra-policy", { state: { returnTo: location.pathname } })}
+                  >
+                    Upload Infra
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => navigate("/app/services/fl/infra-setup", { state: { returnTo: location.pathname } })}
+                  >
+                    Azure setup steps
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div style={{ color: "var(--text-light)", fontSize: "14px", marginBottom: "12px" }}>
+                  Infrastructure registered ✓
+                </div>
+                <div className="fl-card-actions">
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    onClick={() => navigate("/app/services/fl/infra-setup", { state: { returnTo: location.pathname } })}
+                  >
+                    Azure setup steps
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={() => navigate("/app/services/infra-policy/my", { state: { returnTo: location.pathname } })}
+                  >
+                    My Infrastructure
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 

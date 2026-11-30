@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { FileText, X } from "lucide-react";
 import {
   listContractSignRequests, signContractHash, submitContractSignature, withdrawConsent,
@@ -11,12 +12,17 @@ import DpdpConsentNotice from "./DpdpConsentNotice";
 // and the contract here; the provider picks their private key file, the hash
 // is signed in the browser, and only the signature goes back.
 export default function ContractSignRequests({ token }) {
+  const location = useLocation();
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [expanded, setExpanded] = useState(null);
   const [keyFiles, setKeyFiles] = useState({});
+  // FL only: per-row Azure details (notification id -> { sub, rg, token })
+  const [azure, setAzure] = useState({});
+  const setAzureField = (id, field, value) =>
+    setAzure(a => ({ ...a, [id]: { ...a[id], [field]: value } }));
   const [busyId, setBusyId] = useState(null);
   const [rowMessage, setRowMessage] = useState({});
   // notification id -> true once the DPDP consent notice has been acknowledged
@@ -126,6 +132,16 @@ export default function ContractSignRequests({ token }) {
       setRowMessage(m => ({ ...m, [n.id]: { error: true, text: "Choose your private key (.pem) file first" } }));
       return;
     }
+    const az = azure[n.id] || {};
+    const azSub = (az.sub || "").trim();
+    const azRg = (az.rg || "").trim();
+    const azToken = (az.token || "").trim();
+    if (p.technique === "FL") {
+      const fail = text => setRowMessage(m => ({ ...m, [n.id]: { error: true, text } }));
+      if (!azSub || !azRg || !azToken) return fail("Enter your Azure subscription ID, resource group and session access token");
+      if (!GUID_RE.test(azSub)) return fail("Azure subscription ID must be a GUID like 00000000-0000-0000-0000-000000000000");
+      if (azToken.split(".").length !== 3) return fail("The session access token should have 3 parts separated by dots (it starts with eyJ)");
+    }
     setBusyId(n.id);
     setRowMessage(m => ({ ...m, [n.id]: null }));
     try {
@@ -136,7 +152,12 @@ export default function ContractSignRequests({ token }) {
         notificationId: n.id,
         contractHash: p.contract_hash,
         signature,
+        ...(p.technique === "FL"
+          ? { azureSubscriptionId: azSub, azureResourceGroup: azRg, azureAccessToken: azToken }
+          : {}),
       });
+      // The short-lived token is not kept once it has been sent.
+      setAzure(a => ({ ...a, [n.id]: { ...a[n.id], token: "" } }));
       setRowMessage(m => ({
         ...m,
         [n.id]: { error: false, text: `Signed and ${res?.message || "sent to governance layer"}.` },
@@ -219,6 +240,46 @@ export default function ContractSignRequests({ token }) {
                           ) : null}
                           {signed ? null : (
                             <>
+                              {p.technique === "FL" ? (
+                                <>
+                                  <input
+                                    className="input"
+                                    placeholder="Azure subscription ID"
+                                    aria-label="Azure subscription ID"
+                                    autoComplete="off"
+                                    disabled={busyId === n.id}
+                                    value={azure[n.id]?.sub || ""}
+                                    onChange={e => setAzureField(n.id, "sub", e.target.value)}
+                                  />
+                                  <input
+                                    className="input"
+                                    placeholder="Resource group"
+                                    aria-label="Resource group"
+                                    autoComplete="off"
+                                    disabled={busyId === n.id}
+                                    value={azure[n.id]?.rg || ""}
+                                    onChange={e => setAzureField(n.id, "rg", e.target.value)}
+                                  />
+                                  <input
+                                    className="input"
+                                    type="password"
+                                    placeholder="Session access token"
+                                    aria-label="Session access token"
+                                    autoComplete="off"
+                                    style={{ fontFamily: "monospace" }}
+                                    disabled={busyId === n.id}
+                                    value={azure[n.id]?.token || ""}
+                                    onChange={e => setAzureField(n.id, "token", e.target.value)}
+                                  />
+                                  <Link
+                                    to="/app/services/fl/infra-setup#token"
+                                    state={{ returnTo: location.pathname }}
+                                    style={{ fontSize: "13px" }}
+                                  >
+                                    How do I get these?
+                                  </Link>
+                                </>
+                              ) : null}
                               <input
                                 type="file"
                                 accept=".pem"
@@ -313,6 +374,8 @@ export default function ContractSignRequests({ token }) {
     </div>
   );
 }
+
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // An ISO time as a datetime-local input value in the viewer's time zone.
 function toLocalInput(iso) {
