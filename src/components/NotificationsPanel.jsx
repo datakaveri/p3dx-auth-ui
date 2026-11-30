@@ -82,14 +82,10 @@ export default function NotificationsPanel({ open, onClose, n }) {
             n.notifications.map((notification) => {
               const payload = parseNotificationPayload(notification);
               const kind = payload.kind;
-              const isRequest = kind === "participation_request";
-              const isUpdate = kind === "participation_update";
-              const isAnswerable = isRequest || isUpdate;
+              const isAnswerable = kind === "participation_request";
               const isSignRequest = kind === "final_roster";
               const isSessionStart = kind === "fl_session_start";
-              const isRemovedNotice = kind === "removed_from_session";
               const showDetails = isAnswerable || isSignRequest;
-              const finalWarning = isAnswerable && !!payload.final_warning;
               const superseded = isAnswerable && n.latestAskBySession[payload.submission_id || ""] !== notification.id;
               const ownerLabel = payload.output_owner_id || notification.sender_username || "output owner";
               const busy = n.respondingId === notification.id;
@@ -114,15 +110,6 @@ export default function NotificationsPanel({ open, onClose, n }) {
                       )}
                     </div>
                   </div>
-
-                  {isUpdate && payload.removed_provider && (
-                    <div className="notif-warn">
-                      <strong>{payload.removed_provider}</strong> declined a second time and was removed from this session. The list below is the updated one.
-                    </div>
-                  )}
-                  {isRemovedNotice && (
-                    <div className="notif-warn">You have been removed from this session. You won't receive further requests for it.</div>
-                  )}
 
                   {showDetails && <SessionDetails payload={payload} />}
 
@@ -158,9 +145,6 @@ export default function NotificationsPanel({ open, onClose, n }) {
 
                   {isAnswerable && !superseded && (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      {finalWarning && (
-                        <div className="notif-warn">You declined an earlier request: if you decline again, you will be removed from the session.</div>
-                      )}
                       <textarea
                         className="notif-textarea"
                         placeholder="Optional: a reason (e.g. why you can't participate)"
@@ -181,7 +165,7 @@ export default function NotificationsPanel({ open, onClose, n }) {
                         <button
                           type="button"
                           className="notif-btn notif-btn--no"
-                          onClick={() => n.handleRespond(notification.id, "declined", finalWarning)}
+                          onClick={() => n.handleRespond(notification.id, "declined")}
                           disabled={busy}
                         >
                           No (not willing)

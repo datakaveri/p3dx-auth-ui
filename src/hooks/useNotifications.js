@@ -154,14 +154,9 @@ export function useNotifications(token, user) {
   };
 
   // Answer a participation request ("accepted" | "declined"), optional reason.
-  // finalWarning: declining again removes the provider, so confirm first.
-  const handleRespond = async (notificationId, response, finalWarning = false) => {
+  const handleRespond = async (notificationId, response) => {
     const t = getToken();
     if (!t) return;
-    if (response === "declined" && finalWarning &&
-        !window.confirm("You already declined once for this session. If you decline again, you will be removed from this session. Decline anyway?")) {
-      return;
-    }
     const message = (responseDrafts[notificationId] || "").trim();
     setRespondingId(notificationId);
     setActionError(null);
@@ -263,12 +258,12 @@ export function useNotifications(token, user) {
     setSessionStartModal({ open: true, notification });
   };
 
-  // Per session, only the newest willing/not-willing ask can be answered.
+  // Per session, only the newest participation request can be answered.
   const latestAskBySession = useMemo(() => {
     const latest = {};
     notifications.forEach(n => {
       const p = parseNotificationPayload(n);
-      if (p.kind !== "participation_request" && p.kind !== "participation_update") return;
+      if (p.kind !== "participation_request") return;
       const key = p.submission_id || "";
       const prev = latest[key];
       if (!prev || new Date(n.created_at) > new Date(prev.created_at)) latest[key] = n;

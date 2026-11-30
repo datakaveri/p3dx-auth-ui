@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
-import { notifyProviders, checkFlDatasets, getNotificationResponses, notifyRoster, getMyNotifications, queueFlSession, getSessionContractSignatures, getRemovedProviders, getMyProjects } from '../api/auth';
+import { notifyProviders, checkFlDatasets, getNotificationResponses, notifyRoster, getMyNotifications, queueFlSession, getSessionContractSignatures, getMyProjects } from '../api/auth';
 import ContractSignatureStatus from '../components/ContractSignatureStatus';
 import { getFlOutput, collectFlOutput } from '../api/flOutput';
 import { outputTeaser } from '../components/fl/flOutputFormat';
@@ -40,12 +40,7 @@ function triggerBlobDownload(text, filename) {
 // Derive the pending/willing/declined status for a notified provider from
 // their latest participation response. Shared by the "Selected Data-Providers"
 // panel and the provider checklist so both render identical badges.
-// A provider removed from the session (declined to participate a second
-// time) shows as Removed regardless of their last response.
-function providerStatus(providerResponse, removed) {
-  if (removed) {
-    return { key: 'removed', label: 'Removed' };
-  }
+function providerStatus(providerResponse) {
   if (providerResponse?.response === 'accepted') {
     return { key: 'willing', label: 'Willing' };
   }
@@ -326,16 +321,12 @@ export default function FederatedLearning() {
   // (WorkloadForm.jsx, FL mode), which hands them over as flDatasets; each
   // brings in the data provider who uploaded it, who is asked to take part
   // when the configuration is submitted.
-  const [selectedDatasets, setSelectedDatasets] = useState(() => location.state?.flDatasets || []);
+  const [selectedDatasets] = useState(() => location.state?.flDatasets || []);
   // Each selected provider's participation response so far, keyed by
   // username: { response: 'accepted' | 'declined', message }. Read back from
   // this owner's previously-sent notifications so the selection list shows
   // live willing/not-willing status next to each provider.
   const [providerResponses, setProviderResponses] = useState({});
-  // Providers removed from this session for declining to participate a
-  // second time, keyed by username -> { reason, removed_at }. They can't be
-  // selected, messaged again or put on the Final Roster.
-  const [removedProviders, setRemovedProviders] = useState({});
   // Providers who've completed their Azure sign-in for the started FL
   // session, keyed by username -> ISO timestamp first seen. Read back from
   // this owner's own notification inbox (each provider posts one on sign-in).
@@ -368,9 +359,6 @@ export default function FederatedLearning() {
   // sides when a dataset's provider has fewer vCPUs than that.
   const ownerMinVcpus = Number(formData.min_vcpus);
   const ownerMinVcpusValid = formData.min_vcpus !== '' && formData.min_vcpus != null && Number.isFinite(ownerMinVcpus) && ownerMinVcpus >= 1;
-  // A picked dataset stays in the selection unless its provider was removed
-  // from the session.
-  const datasetSelectable = (d) => !removedProviders[d?.provider?.username];
 
   // Re-read this owner's previously-sent notifications and pull out each
   // recipient's latest willing/not-willing response (with reason), so the
@@ -389,9 +377,7 @@ export default function FederatedLearning() {
           // "final_roster" is a one-way done-deal announcement (never has a
           // response) - including it here would let it override a genuine
           // accepted answer and flip the badge back to pending.
-          // participation_update (the updated list sent after a removal) is
-          // answerable too, so it counts as the provider's latest invite.
-          if (payload.kind && payload.kind !== 'participation_request' && payload.kind !== 'participation_update') return false;
+          if (payload.kind && payload.kind !== 'participation_request') return false;
           return !reportSubmissionId || payload.submission_id === reportSubmissionId;
         })
         .forEach(n => {
@@ -406,12 +392,6 @@ export default function FederatedLearning() {
           }
         });
       setProviderResponses(map);
-      if (reportSubmissionId) {
-        const removed = await getRemovedProviders(reportSubmissionId, freshToken);
-        const byName = {};
-        removed.forEach(r => { byName[r.username] = r; });
-        setRemovedProviders(byName);
-      }
     } catch (err) {
       console.warn('[DEBUG] Failed to load provider responses:', err);
     }
@@ -468,12 +448,6 @@ export default function FederatedLearning() {
     return () => clearInterval(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, distributeResult?.ok]);
-
-  // Drop any selected datasets whose provider was removed from the session.
-  useEffect(() => {
-    setSelectedDatasets(prev => prev.filter(datasetSelectable));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [removedProviders]);
 
   // Build the Output Owner governance payload from the current form, with the
   // given selected providers (empty on the first, config-only submit).
@@ -626,7 +600,7 @@ export default function FederatedLearning() {
   // participant list - only those who responded "willing" so far - to those
   // same willing providers. A done-deal notice, not another accept/decline ask.
   const handleSendFinalRoster = async () => {
-    const willing = notifiedProviders.filter(p => !removedProviders[p.username] && providerResponses[p.username]?.response === 'accepted');
+    const willing = notifiedProviders.filter(p => providerResponses[p.username]?.response === 'accepted');
     if (willing.length === 0) {
       setMsg({ type: 'error', text: 'No data provider has confirmed willing yet - nothing to send.' });
       return;
@@ -636,7 +610,6 @@ export default function FederatedLearning() {
     try {
       const willingPayload = willing.map(p => ({ id: p.id, username: p.username, email: p.email }));
       const selectedPayload = notifiedProviders
-        .filter(p => !removedProviders[p.username])
         .map(p => ({ id: p.id, username: p.username, email: p.email }));
       const res = await notifyRoster(selectedPayload, willingPayload, formData.output_owner_id, reportSubmissionId, freshToken);
       setFinalRosterSent(true);
@@ -868,8 +841,7 @@ export default function FederatedLearning() {
                     <div className="fl-provider-list">
                       {notifiedProviders.map(provider => {
                         const providerResponse = providerResponses[provider.username];
-                        const removal = removedProviders[provider.username];
-                        const status = providerStatus(providerResponse, removal);
+                        const status = providerStatus(providerResponse);
                         const names = matchingDatasets.filter(d => d.provider?.id === provider.id).map(d => d.dataset_name);
                         return (
                           <div key={provider.id} className={`fl-provider-card fl-provider-card--${status.key}`}>
@@ -880,12 +852,6 @@ export default function FederatedLearning() {
                                 <div className="fl-provider-email">Provided by {provider.username}{provider.email ? ` (${provider.email})` : ''}</div>
                                 {status.key === 'declined' && providerResponse?.message && (
                                   <div className="fl-decline-reason"><strong>Reason:</strong> {providerResponse.message}</div>
-                                )}
-                                {status.key === 'removed' && (
-                                  <div className="fl-decline-reason">
-                                    Declined a second time - removed from this session.
-                                    {removal.reason && <> <strong>Reason:</strong> {removal.reason}</>}
-                                  </div>
                                 )}
                               </div>
                             </div>
@@ -917,7 +883,7 @@ export default function FederatedLearning() {
                   type="button"
                   className="btn btn-primary"
                   onClick={handleSendFinalRoster}
-                  disabled={sendingRoster || finalRosterSent || notifiedProviders.every(p => removedProviders[p.username] || providerResponses[p.username]?.response !== 'accepted')}
+                  disabled={sendingRoster || finalRosterSent || notifiedProviders.every(p => providerResponses[p.username]?.response !== 'accepted')}
                   style={{ width: 'auto' }}
                   title="Send the final list to everyone who said yes; the contract is then generated and sent to them to sign"
                 >
