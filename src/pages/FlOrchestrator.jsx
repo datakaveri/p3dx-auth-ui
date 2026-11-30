@@ -11,8 +11,8 @@ function sessionRelation(contract, user) {
   const parties = contract?.parties;
   if (!parties || !user) return null;
   const mine = new Set([user.username, user.sub, user.id, user.userId].filter(Boolean));
-  if (mine.has(parties.user?.name) || mine.has(parties.user?.id)) return "owner";
-  if ((parties.data_providers || []).some((p) => mine.has(p.name) || mine.has(p.id))) return "provider";
+  if (mine.has(parties.compute_user?.name) || mine.has(parties.compute_user?.id)) return "owner";
+  if ((parties.data_providers || []).some((p) => mine.has(p.prov_name) || mine.has(p.id))) return "provider";
   return "none";
 }
 
