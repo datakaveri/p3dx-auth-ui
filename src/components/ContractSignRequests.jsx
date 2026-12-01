@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { FileText, X } from "lucide-react";
 import {
   listContractSignRequests, signContractHash, submitContractSignature, withdrawConsent,
@@ -11,12 +12,17 @@ import DpdpConsentNotice from "./DpdpConsentNotice";
 // and the contract here; the provider picks their private key file, the hash
 // is signed in the browser, and only the signature goes back.
 export default function ContractSignRequests({ token }) {
+  const location = useLocation();
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [expanded, setExpanded] = useState(null);
   const [keyFiles, setKeyFiles] = useState({});
+  // FL only: per-row Azure details (notification id -> { token })
+  const [azure, setAzure] = useState({});
+  const setAzureField = (id, field, value) =>
+    setAzure(a => ({ ...a, [id]: { ...a[id], [field]: value } }));
   const [busyId, setBusyId] = useState(null);
   const [rowMessage, setRowMessage] = useState({});
   // notification id -> true once the DPDP consent notice has been acknowledged
@@ -126,6 +132,13 @@ export default function ContractSignRequests({ token }) {
       setRowMessage(m => ({ ...m, [n.id]: { error: true, text: "Choose your private key (.pem) file first" } }));
       return;
     }
+    const az = azure[n.id] || {};
+    const azToken = (az.token || "").trim();
+    if (p.technique === "FL") {
+      const fail = text => setRowMessage(m => ({ ...m, [n.id]: { error: true, text } }));
+      if (!azToken) return fail("Enter your session access token");
+      if (azToken.split(".").length !== 3) return fail("The session access token should have 3 parts separated by dots (it starts with eyJ)");
+    }
     setBusyId(n.id);
     setRowMessage(m => ({ ...m, [n.id]: null }));
     try {
@@ -136,7 +149,12 @@ export default function ContractSignRequests({ token }) {
         notificationId: n.id,
         contractHash: p.contract_hash,
         signature,
+        ...(p.technique === "FL"
+          ? { azureAccessToken: azToken }
+          : {}),
       });
+      // The short-lived token is not kept once it has been sent.
+      setAzure(a => ({ ...a, [n.id]: { ...a[n.id], token: "" } }));
       setRowMessage(m => ({
         ...m,
         [n.id]: { error: false, text: `Signed and ${res?.message || "sent to governance layer"}.` },
@@ -219,6 +237,31 @@ export default function ContractSignRequests({ token }) {
                           ) : null}
                           {signed ? null : (
                             <>
+                              {p.technique === "FL" ? (
+                                <>
+                                  <input
+                                    className="input"
+                                    type="password"
+                                    placeholder="Session access token"
+                                    aria-label="Session access token"
+                                    autoComplete="off"
+                                    style={{ fontFamily: "monospace" }}
+                                    disabled={busyId === n.id}
+                                    value={azure[n.id]?.token || ""}
+                                    onChange={e => setAzureField(n.id, "token", e.target.value)}
+                                  />
+                                  <Link
+                                    to="/app/services/fl/infra-setup#token"
+                                    state={{ returnTo: location.pathname }}
+                                    style={{ fontSize: "13px" }}
+                                  >
+                                    How do I get a token?
+                                  </Link>
+                                  <div style={{ fontSize: "12px", color: "var(--text-light)" }}>
+                                    Your Azure machine size is taken from your FL Azure setup.
+                                  </div>
+                                </>
+                              ) : null}
                               <input
                                 type="file"
                                 accept=".pem"

@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { parseNotificationPayload } from "../hooks/useNotifications";
+import { updateAzureAccessToken } from "../api/auth";
 import "../styles/notifications.css";
 
 const userKey = (p) => p?.username || p?.id;
@@ -47,6 +48,65 @@ function SessionDetails({ payload }) {
   );
 }
 
+function TeardownTokenForm({ notification, payload, n }) {
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const [saved, setSaved] = useState(false);
+
+  if (saved) {
+    return (
+      <div style={{ fontSize: "0.9rem", color: "var(--success-color)" }}>
+        Saved &mdash; the platform is deleting your VM now. You&apos;ll get a notification when it&apos;s done.
+      </div>
+    );
+  }
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    const t = value.trim();
+    if (saving) return;
+    if (t.split(".").length !== 3) {
+      setError("The token should have 3 parts separated by dots (it starts with eyJ).");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await updateAzureAccessToken(payload.submission_id, t, n.getToken());
+      setValue("");
+      setSaved(true);
+      if (!notification.read) n.handleMarkRead(notification.id);
+    } catch (err) {
+      setError(err.message || "Failed to save the Azure token");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <label style={{ fontSize: "0.85rem" }}>Fresh Azure token</label>
+      <input
+        className="input"
+        type="password"
+        autoComplete="off"
+        placeholder="eyJ..."
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        disabled={saving}
+      />
+      <a href="/app/services/fl/infra-setup#token" style={{ fontSize: "0.85rem" }}>How do I get a token?</a>
+      {error && <div className="error-message">{error}</div>}
+      <div>
+        <button type="submit" className="notif-btn notif-btn--primary" disabled={saving || !value.trim()}>
+          {saving ? "Saving..." : "Save token"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export default function NotificationsPanel({ open, onClose, n }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -85,6 +145,7 @@ export default function NotificationsPanel({ open, onClose, n }) {
               const isAnswerable = kind === "participation_request";
               const isSignRequest = kind === "final_roster";
               const isSessionStart = kind === "fl_session_start";
+              const isTeardownToken = kind === "fl_teardown_token_needed";
               const showDetails = isAnswerable || isSignRequest;
               const superseded = isAnswerable && n.latestAskBySession[payload.submission_id || ""] !== notification.id;
               const ownerLabel = payload.output_owner_id || notification.sender_username || "output owner";
@@ -123,6 +184,10 @@ export default function NotificationsPanel({ open, onClose, n }) {
                         Open in Contracts
                       </button>
                     </div>
+                  )}
+
+                  {isTeardownToken && payload.submission_id && (
+                    <TeardownTokenForm notification={notification} payload={payload} n={n} />
                   )}
 
                   {isSessionStart && (

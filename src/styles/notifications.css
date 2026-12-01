@@ -162,6 +162,8 @@
 }
 .fl-card-grid > .card { margin-bottom: 0 !important; display: flex; flex-direction: column; }
 .fl-card-grid > .card > .btn { margin-top: auto; align-self: flex-start; }
+.fl-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.fl-card-actions > .btn { width: auto; }
 .fl-card-grid > .card:only-child { grid-column: 1 / -1; }
 @media (max-width: 760px) {
   .fl-card-grid { grid-template-columns: 1fr; }

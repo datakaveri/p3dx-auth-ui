@@ -22,12 +22,19 @@ export async function listContractSignRequests(token) {
   return Array.isArray(data?.requests) ? data.requests : [];
 }
 
-export async function submitContractSignature(token, contractId, { notificationId, contractHash, signature }) {
+export async function submitContractSignature(token, contractId, {
+  notificationId, contractHash, signature, azureAccessToken,
+}) {
   // gov_layer signs as the token's user (no provider_username needed).
+  const body = { notification_id: notificationId, contract_hash: contractHash, signature };
+  // FL contracts only: the session token (never logged). The subscription and
+  // resource group come from the provider's saved FL Azure setup.
+  const tok = (azureAccessToken || "").trim();
+  if (tok) body.azure_access_token = tok;
   const res = await authFetch(`${GOV_URL}/contracts/${encodeURIComponent(contractId)}/sign`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ notification_id: notificationId, contract_hash: contractHash, signature }),
+    body: JSON.stringify(body),
   });
   const data = await parseJsonSafe(res);
   if (!res.ok || data?.status !== "signed") {

@@ -38,9 +38,6 @@ export default function FlOrchestrator({ viewAs = "provider" }) {
   const role = ownerView ? "user" : location.state?.role || params.get("role") || "data-provider";
   const submissionId = routeSubmissionId || location.state?.submissionId || params.get("submissionId") || null;
   const roleLabel = role === "user" ? "output-owner" : "data-provider";
-  // Set by the notification flow right after the provider's Azure sign-in
-  // (useNotifications.finishAzureSignIn), which closes its modal on the way here.
-  const signedInAs = location.state?.azureSignedInAs || null;
 
   // undefined = still looking up; null = no existing run; string = run token.
   const [resumeToken, setResumeToken] = useState(routeSubmissionId ? undefined : null);
@@ -94,12 +91,6 @@ export default function FlOrchestrator({ viewAs = "provider" }) {
           </div>
         </div>
       </div>
-
-      {signedInAs && !lookingUp && !notParty && (
-        <div className="fl-result-banner fl-result-banner--ok" style={{ marginTop: 0, marginBottom: "12px" }}>
-          Signed in as {signedInAs}.
-        </div>
-      )}
 
       {lookingUp ? (
         <div style={{ fontSize: "13px", color: "var(--text-light)", marginBottom: "18px" }}>Loading run…</div>

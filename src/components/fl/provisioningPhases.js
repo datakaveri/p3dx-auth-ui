@@ -3,7 +3,7 @@
 // A trailing "?" in a catalogue entry marks an optional substep.
 
 const SHARED_HEAD = [
-  { key: "azure", label: "Azure sign-in", steps: ["Starting", "Contract?", "Azure device login", "Azure account?"] },
+  { key: "azure", label: "Azure access", steps: ["Starting", "Contract?", "Azure access", "Azure device login?", "Azure account?"] },
   {
     key: "vm",
     label: "VM setup",
@@ -24,8 +24,13 @@ function catalogue(role) {
   const phases = [...SHARED_HEAD, ...tail, fl];
   if (isUser) phases.push({ key: "output", label: "Output", steps: ["Collecting output"] });
   else fl.steps.push("Collecting output?");
+  // Azure VM teardown after the session ends; hidden until a cleanup event arrives.
+  phases.push({ key: "cleanup", label: "Cleanup", steps: ["Cleanup"] });
   return phases;
 }
+
+// Per-VM cleanup substeps have dynamic names: "Cleanup: <vm label>".
+const CLEANUP_PREFIX = "Cleanup: ";
 
 // Steps that always report their own end (ok/done/error): unlike the rest,
 // they are still running while later substeps (the per-round "Training
@@ -78,6 +83,19 @@ export function groupProvisioningEvents(events = [], role) {
 
   for (const e of events) {
     let hit = locate(e.step);
+    const isVmCleanup = typeof e.step === "string" && e.step.startsWith(CLEANUP_PREFIX);
+    if (isVmCleanup) {
+      // Created on first sight, kept before the "Cleanup" summary; last event wins.
+      const p = phases.find((ph) => ph.key === "cleanup");
+      const label = e.step.slice(CLEANUP_PREFIX.length).trim() || e.step;
+      let sub = p.subs.find((s) => s.dynamic && s.step === label);
+      if (!sub) {
+        sub = { step: label, optional: true, dynamic: true, seen: false, raw: null, message: "", command: "" };
+        const at = p.subs.findIndex((s) => !s.dynamic);
+        p.subs.splice(at < 0 ? p.subs.length : at, 0, sub);
+      }
+      hit = { p, sub };
+    }
     if (!hit && e.status === "error" && lastSub && lastSub.raw !== "ok" && lastSub.raw !== "done" && lastSub.raw !== "error") {
       lastSub.raw = "error";
       lastSub.error = e.message || "";
@@ -121,9 +139,12 @@ export function groupProvisioningEvents(events = [], role) {
   const stopped = lastEvent?.status === "error";
 
   return phases.map((p, pi) => {
+    if (p.key === "cleanup" && !p.active) return null;
     const laterPhaseStarted = lastActive > pi;
     // Once a self-ending step (the FL session) has ended, nothing in its phase is still running.
-    const phaseEnded = p.subs.some((o) => SELF_ENDING_STEPS.has(o.step) && (o.raw === "ok" || o.raw === "done"));
+    const phaseEnded =
+      p.subs.some((o) => SELF_ENDING_STEPS.has(o.step) && (o.raw === "ok" || o.raw === "done")) ||
+      (p.key === "cleanup" && p.subs.some((o) => !o.dynamic && (o.raw === "done" || o.raw === "ok")));
     // A step that only ever emits "running" is finished once something after it began.
     const substeps = p.subs.map((s, si) => {
       let status = "pending";
@@ -131,12 +152,13 @@ export function groupProvisioningEvents(events = [], role) {
         if (s.raw === "error") status = "error";
         else if (s.raw === "ok" || s.raw === "done") status = "complete";
         else {
-          const laterSub = !SELF_ENDING_STEPS.has(s.step) && p.subs.some((o, oi) => oi > si && o.seen && o.raw !== "error");
+          const laterSub = !SELF_ENDING_STEPS.has(s.step) && !s.dynamic && p.subs.some((o, oi) => oi > si && o.seen && o.raw !== "error");
           status = laterSub || laterPhaseStarted || phaseEnded ? "complete" : stopped ? "stopped" : "running";
         }
       }
       return {
         step: s.step,
+        dynamic: !!s.dynamic,
         status,
         message: s.message,
         command: s.command,
@@ -145,7 +167,7 @@ export function groupProvisioningEvents(events = [], role) {
       };
     });
 
-    const visible = substeps.filter((s) => !s.optional || p.subs.find((o) => o.step === s.step).seen);
+    const visible = substeps.filter((s) => !s.optional || p.subs.find((o) => o.step === s.step && !!o.dynamic === s.dynamic).seen);
     const failedStep = visible.find((s) => s.status === "error");
     const requiredDone = visible.filter((s) => !s.optional).every((s) => s.status === "complete");
     let status = "pending";
@@ -163,24 +185,28 @@ export function groupProvisioningEvents(events = [], role) {
         ? friendlyFailure(failedStep.error, failedStep.step)
         : p.progress
         ? `Round ${p.progress.round} of ${p.progress.max}`
+        : p.key === "cleanup" && p.subs.find((o) => !o.dynamic)?.message
+        ? p.subs.find((o) => !o.dynamic).message
         : p.messages.length
         ? p.messages[p.messages.length - 1]
         : "",
       substeps: visible,
     };
-  });
+  }).filter(Boolean);
 }
 
 // A short, plain-language reading of a raw failure (Terraform / SSH / Azure
 // output) for a non-technical audience; the raw text stays available behind
 // "Show details".
 const FAILURE_HINTS = [
+  [/AZURE_TOKEN_EXPIRED:/, "Your Azure token has expired. Tokens last about an hour — make a new one and paste it here."],
+  [/AZURE_ACCESS_MISSING:/, "We don't have Azure access for this session yet. Paste a token to continue."],
   [/orchestrator restarted/i, "The run was interrupted because the platform restarted. Please try again."],
   [/timed out|timeout|no route to host|connection refused|network is unreachable|could not resolve|port 22/i,
     "We couldn't reach the VM. It may be switched off or not reachable from the platform."],
   [/permission denied|publickey|host key verification/i, "The VM did not accept the platform's sign-in key."],
   [/quota|skunotavailable|capacity|allocationfailed/i, "Azure has no capacity left for this VM size right now."],
-  [/authorizationfailed|az login|device code|credential|subscription/i, "Signing in to Azure, or its permissions, did not work."],
+  [/authorizationfailed|az login|device code|credential|subscription/i, "Azure access, or its permissions, did not work."],
   [/server vm .*not ready/i, "The session's server VM never came up, so this VM could not join it."],
   [/providers? connected|gave up/i, "Not every data provider joined the session in time."],
 ];

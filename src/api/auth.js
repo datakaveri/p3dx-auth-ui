@@ -284,11 +284,10 @@ export async function restartFlSession(submissionId, providerUsernames, token) {
 }
 
 // fl-orchestrator operator: actually kicks off the FL session for a
-// submission - notifies every provider on the roster to sign in with their
-// own Azure account. outputOwnerUsername attributes the resulting
+// submission - notifies every provider on the roster to join it. outputOwnerUsername attributes the resulting
 // notification to the real owner (rather than "fl-orchestrator", the actual
 // caller) - see the matching parameter on the backend route.
-export async function startFlSession(submissionId, azureToken, participatingProviders, token, outputOwnerUsername) {
+export async function startFlSession(submissionId, participatingProviders, token, outputOwnerUsername) {
   const res = await authFetch(`${GOV_URL}/me/fl/start-session`, {
     method: "POST",
     headers: {
@@ -297,7 +296,6 @@ export async function startFlSession(submissionId, azureToken, participatingProv
     },
     body: JSON.stringify({
       submission_id: submissionId,
-      azure_token: azureToken,
       participating_providers: participatingProviders,
       output_owner_username: outputOwnerUsername,
     }),
@@ -332,20 +330,20 @@ export async function issueVmCredential(submissionId, password, token) {
   return { credential_id: data.credential_id, expires_at: data.expires_at };
 }
 
-// Data provider: tell the output owner that Azure sign-in for this FL
-// session is done, so their dashboard can show it live.
-export async function notifyAzureSignIn(ownerUsername, submissionId, token) {
-  const res = await authFetch(`${GOV_URL}/me/fl/azure-signin`, {
-    method: "POST",
+// Data provider: replace the Azure ARM token stored for this session (the
+// one given at contract signing) after it expired or was never stored.
+export async function updateAzureAccessToken(submissionId, azureAccessToken, token) {
+  const res = await authFetch(`${GOV_URL}/me/fl/azure-access`, {
+    method: "PUT",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ owner_username: ownerUsername, submission_id: submissionId }),
+    body: JSON.stringify({ submission_id: submissionId, azure_access_token: azureAccessToken }),
   });
   const data = await parseJsonSafe(res);
   if (!res.ok || data?.status === "FAILED") {
-    throw buildHttpError(res, data, "Failed to notify Azure sign-in");
+    throw buildHttpError(res, data, "Failed to save the Azure token");
   }
   return data;
 }
