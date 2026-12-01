@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { getMyNotifications, markNotificationRead, startFlSession } from "../../api/auth";
-import { getAzureAccessToken } from "../../api/azureAuth";
 import { getMyRuns } from "../../api/vmProvisioning";
 import VmProvisioningPanel from "../../components/VmProvisioningPanel";
 
@@ -110,10 +109,8 @@ export default function FL_Orchestrator() {
     setProcessingIds((prev) => new Set(prev).add(notification.id));
     setProcessError(null);
     try {
-      const azureToken = await getAzureAccessToken();
       await startFlSession(
         payload.submission_id,
-        azureToken,
         payload.participating_providers || [],
         token,
         payload.output_owner_username
@@ -212,7 +209,7 @@ export default function FL_Orchestrator() {
                     disabled={disabled}
                     onClick={() => handleProcess(n)}
                   >
-                    {busy ? "Signing in..." : "Sign in with Azure & Start Session"}
+                    {busy ? "Starting..." : "Start Session"}
                   </button>
                 </li>
               );

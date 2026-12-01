@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, Check, Circle, CircleSlash, Loader2, CheckCircle2, XCircle, ChevronDown, ChevronRight } from "lucide-react";
+import { Circle, CircleSlash, Loader2, CheckCircle2, XCircle, ChevronDown, ChevronRight } from "lucide-react";
 import { triggerAutoProvision, subscribeToVmProvisioning, downloadVmPrivateKey } from "../api/vmProvisioning";
-import { issueVmCredential } from "../api/auth";
+import { Link } from "react-router-dom";
+import { issueVmCredential, updateAzureAccessToken } from "../api/auth";
 import { groupProvisioningEvents, friendlyFailure } from "./fl/provisioningPhases";
 import { AZURE_DRY_RUN } from "../api/azureAuth";
 import { flVmName } from "./fl/vmName";
-
-const DEVICE_CODE_RE = /enter the code\s+([A-Z0-9-]{6,})/i;
 
 const STATUS_ICON = {
   pending: <Circle size={16} />,
@@ -102,7 +101,10 @@ export default function VmProvisioningPanel({
   const [session, setSession] = useState({ status: "idle", vmReady: false, events: [] });
   const [downloadError, setDownloadError] = useState(null);
   const [runToken, setRunToken] = useState(resumeToken || null);
-  const [codeCopied, setCodeCopied] = useState(null);
+  // Azure token recovery (data-provider): paste a fresh token after expiry.
+  const [azToken, setAzToken] = useState("");
+  const [azSaving, setAzSaving] = useState(false);
+  const [azError, setAzError] = useState(null);
   // User expand/collapse overrides per phase key; unset keys use the default.
   const [phaseOpen, setPhaseOpen] = useState({});
   // VM authorization (data-provider + submissionId only). The password lives
@@ -219,18 +221,39 @@ export default function VmProvisioningPanel({
     }
   };
 
-  const handleCopyCode = (code) => {
-    if (!code) return;
-    navigator.clipboard.writeText(code).then(() => {
-      setCodeCopied(code);
-      window.setTimeout(() => setCodeCopied(null), 2000);
-    });
+  const handleSaveAzureToken = async (e) => {
+    e.preventDefault();
+    const t = azToken.trim();
+    if (azSaving) return;
+    if (t.split(".").length !== 3) {
+      setAzError("The token should have 3 parts separated by dots (it starts with eyJ).");
+      return;
+    }
+    setAzSaving(true);
+    setAzError(null);
+    try {
+      await updateAzureAccessToken(submissionId, t, token);
+      setAzToken("");
+      if (onRetry) onRetry();
+    } catch (err) {
+      setAzError(err.message || "Failed to save the Azure token");
+    } finally {
+      setAzSaving(false);
+    }
   };
 
   // Dry run: the orchestrator reuses an existing test VM (DRY_RUN_VMS) - no
   // Azure sign-in, no VM created, no fresh SSH key worth downloading.
   const dryRun = AZURE_DRY_RUN || session.events.some((e) => DRY_RUN_EVENT_RE.test(e.message || ""));
   const failed = session.status === "error";
+  const azureTokenIssue = (() => {
+    for (const e of session.events) {
+      const m = String(e.message || "");
+      if (e.status === "error" && m.startsWith("AZURE_TOKEN_EXPIRED:")) return "expired";
+      if (e.status === "error" && m.startsWith("AZURE_ACCESS_MISSING:")) return "missing";
+    }
+    return null;
+  })();
   const phases = groupProvisioningEvents(session.events, role);
   // The orchestrator's run status stays "running" after a final "ok" event
   // (e.g. output collected), so a run whose every phase is done reads Complete.
@@ -246,13 +269,13 @@ export default function VmProvisioningPanel({
         {dryRun ? (
           <>
             This is a test run: it uses an <strong>existing test VM</strong> instead of creating a
-            new one, so no Azure sign-in or device code is needed.
+            new one, so no Azure access is needed.
           </>
         ) : (
           <>
-            Creates one cheap VM in <strong>your own</strong> Azure subscription automatically.
-            This needs one more Azure sign-in (a device code, separate from the one you
-            just did) so Terraform can act on your behalf — watch below for the code.
+            {role === "data-provider"
+              ? "The platform creates the machine for you using the Azure access you set up."
+              : "The platform creates the machine for you using the platform's Azure account."}
           </>
         )}
       </div>
@@ -328,8 +351,6 @@ export default function VmProvisioningPanel({
             {phases.map((phase) => {
               // Running/errored phases open by default; the user's toggle wins.
               const open = phaseOpen[phase.key] ?? (phase.status === "running" || phase.status === "error");
-              const codeStep = phase.substeps.find((sub) => sub.status === "running" && DEVICE_CODE_RE.test(sub.message || ""));
-              const code = codeStep?.message?.match(DEVICE_CODE_RE)?.[1];
               return (
                 <div key={phase.key} className={`prov-phase prov-phase--${phase.status}`}>
                   <button
@@ -343,15 +364,6 @@ export default function VmProvisioningPanel({
                     <span className="prov-phase__summary">{phase.summary}</span>
                     {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                   </button>
-                  {!open && code && (
-                    <div className="prov-substeps" style={{ paddingTop: 0 }}>
-                      {codeStep.message}{" "}
-                      <button className="fl-code-copy" type="button" onClick={() => handleCopyCode(code)} title="Copy code">
-                        {codeCopied === code ? <Check size={12} /> : <Copy size={12} />}
-                        {codeCopied === code ? "Copied!" : "Copy code"}
-                      </button>
-                    </div>
-                  )}
                   {open && (
                     <>
                       {phase.progress && (
@@ -367,7 +379,6 @@ export default function VmProvisioningPanel({
                       )}
                       <ul className="prov-substeps">
                         {phase.substeps.map((sub) => {
-                          const subCode = sub.message?.match(DEVICE_CODE_RE)?.[1];
                           return (
                             <li key={sub.step} className={`prov-substep prov-substep--${sub.status}`}>
                               {STATUS_ICON[sub.status]}
@@ -377,12 +388,6 @@ export default function VmProvisioningPanel({
                                 {sub.message && sub.status !== "error" && <span style={{ marginLeft: "6px" }}>— {sub.message}</span>}
                               </span>
                               {sub.status === "error" && <FailureDetails step={sub.step} raw={sub.error} />}
-                              {subCode && (
-                                <button className="fl-code-copy" type="button" onClick={() => handleCopyCode(subCode)} title="Copy code">
-                                  {codeCopied === subCode ? <Check size={12} /> : <Copy size={12} />}
-                                  {codeCopied === subCode ? "Copied!" : "Copy code"}
-                                </button>
-                              )}
                             </li>
                           );
                         })}
@@ -394,6 +399,38 @@ export default function VmProvisioningPanel({
             })}
           </div>
         </div>
+      )}
+
+      {failed && role === "data-provider" && submissionId && azureTokenIssue && (
+        <form onSubmit={handleSaveAzureToken} className="card" style={{ marginTop: "12px" }}>
+          <div style={{ fontSize: "14px", marginBottom: "10px" }}>
+            {azureTokenIssue === "expired"
+              ? "Your Azure token has expired. Tokens last about an hour — make a new one and paste it here."
+              : "We don't have Azure access for this session yet. Paste a token to continue."}
+          </div>
+          <div className="form-group" style={{ marginBottom: "8px" }}>
+            <label>Azure token</label>
+            <input
+              className="input"
+              type="password"
+              autoComplete="off"
+              value={azToken}
+              onChange={(e) => setAzToken(e.target.value)}
+              disabled={azSaving}
+            />
+          </div>
+          <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
+            <button className="btn btn-primary" type="submit" style={{ width: "auto" }} disabled={azSaving || !azToken.trim()}>
+              {azSaving ? "Saving…" : "Save and retry"}
+            </button>
+            <Link to="/app/services/fl/infra-setup#token" style={{ fontSize: "13px" }}>How do I get a token?</Link>
+          </div>
+          {azError && (
+            <div className="fl-result-banner fl-result-banner--error" style={{ marginTop: "10px" }}>
+              {azError}
+            </div>
+          )}
+        </form>
       )}
 
       {failed && onRetry && (

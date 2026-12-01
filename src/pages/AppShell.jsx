@@ -520,9 +520,7 @@ export default function AppShell() {
         open={notif.sessionStartModal.open}
         notification={notif.sessionStartModal.notification}
         onClose={notif.closeSessionStartModal}
-        onSignIn={() => notif.joinSession(notif.sessionStartModal.notification)}
-        signingIn={notif.signingIn}
-        result={notif.azureSignInResult}
+        onJoin={() => notif.joinSession(notif.sessionStartModal.notification)}
         submissionId={parseNotificationPayload(notif.sessionStartModal.notification).submission_id}
       />
     </div>

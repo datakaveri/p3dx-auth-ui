@@ -3,7 +3,7 @@
 // A trailing "?" in a catalogue entry marks an optional substep.
 
 const SHARED_HEAD = [
-  { key: "azure", label: "Azure sign-in", steps: ["Starting", "Contract?", "Azure device login", "Azure account?"] },
+  { key: "azure", label: "Azure access", steps: ["Starting", "Contract?", "Azure access", "Azure device login?", "Azure account?"] },
   {
     key: "vm",
     label: "VM setup",
@@ -175,12 +175,14 @@ export function groupProvisioningEvents(events = [], role) {
 // output) for a non-technical audience; the raw text stays available behind
 // "Show details".
 const FAILURE_HINTS = [
+  [/AZURE_TOKEN_EXPIRED:/, "Your Azure token has expired. Tokens last about an hour — make a new one and paste it here."],
+  [/AZURE_ACCESS_MISSING:/, "We don't have Azure access for this session yet. Paste a token to continue."],
   [/orchestrator restarted/i, "The run was interrupted because the platform restarted. Please try again."],
   [/timed out|timeout|no route to host|connection refused|network is unreachable|could not resolve|port 22/i,
     "We couldn't reach the VM. It may be switched off or not reachable from the platform."],
   [/permission denied|publickey|host key verification/i, "The VM did not accept the platform's sign-in key."],
   [/quota|skunotavailable|capacity|allocationfailed/i, "Azure has no capacity left for this VM size right now."],
-  [/authorizationfailed|az login|device code|credential|subscription/i, "Signing in to Azure, or its permissions, did not work."],
+  [/authorizationfailed|az login|device code|credential|subscription/i, "Azure access, or its permissions, did not work."],
   [/server vm .*not ready/i, "The session's server VM never came up, so this VM could not join it."],
   [/providers? connected|gave up/i, "Not every data provider joined the session in time."],
 ];

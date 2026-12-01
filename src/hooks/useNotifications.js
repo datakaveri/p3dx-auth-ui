@@ -5,10 +5,8 @@ import {
   markNotificationRead,
   respondToNotification,
   dismissNotification,
-  notifyAzureSignIn,
   subscribeToNotifications,
 } from "../api/auth";
-import { signInProviderWithAzure, completeProviderAzureSignIn } from "../api/azureAuth";
 import { listMyInfraPolicies } from "../api/policies";
 
 export function parseNotificationPayload(n) {
@@ -44,8 +42,6 @@ export function useNotifications(token, user) {
 
   // FL-session-start sign-in modal (auto-opened on a live push, or from the panel).
   const [sessionStartModal, setSessionStartModal] = useState({ open: false, notification: null });
-  const [azureSignInResult, setAzureSignInResult] = useState(null);
-  const [signingIn, setSigningIn] = useState(false);
   // Notification ids already auto-popped, so an unread one doesn't reopen the
   // modal on every refetch.
   const autoOpenedSessionStartIds = useRef(new Set());
@@ -87,8 +83,7 @@ export function useNotifications(token, user) {
             // sign-in so it doesn't fire in the same instant.
             autoOpenedSessionStartIds.current.add(pending.id);
             setTimeout(() => {
-              setAzureSignInResult(null);
-              setSessionStartModal({ open: true, notification: pending });
+                        setSessionStartModal({ open: true, notification: pending });
             }, 5000);
           }
         } else {
@@ -173,88 +168,21 @@ export function useNotifications(token, user) {
 
   const setDraft = (id, value) => setResponseDrafts(prev => ({ ...prev, [id]: value }));
 
-  // After sign-in: tell the owner (best effort), mark the invite read, and
-  // send this provider on to the FL Orchestrator page for their own VM.
-  const finishAzureSignIn = async (account, ctx) => {
-    setAzureSignInResult({ ok: true, text: `Signed in as ${account?.username || "your Azure account"}.` });
-    const freshToken = sessionStorage.getItem("access_token") || tokenRef.current;
-    if (ctx?.ownerUsername && freshToken) {
-      try {
-        await notifyAzureSignIn(ctx.ownerUsername, ctx.submissionId, freshToken);
-      } catch (err) {
-        console.warn("Failed to notify owner of Azure sign-in:", err);
-      }
-    }
-    if (ctx?.notificationId) {
-      handleMarkRead(ctx.notificationId);
-    }
-    if (ctx?.submissionId) {
-      // The run page asks for the provider's password next; this modal would
-      // cover it, so close it and let the run page say who signed in.
-      setSessionStartModal({ open: false, notification: null });
-      navigate(`/app/services/fl/orchestrator/${encodeURIComponent(ctx.submissionId)}`, {
-        state: {
-          role: "data-provider",
-          submissionId: ctx.submissionId,
-          azureSignedInAs: account?.username || "your Azure account",
-        },
-      });
-    }
-  };
-
-  // Resume after a full-page Azure redirect (signInProviderWithAzure uses
-  // loginRedirect), which lands back on /app/services/fl with the shell mounted.
-  const resumedRef = useRef(false);
-  useEffect(() => {
-    if (resumedRef.current) return;
-    resumedRef.current = true;
-    (async () => {
-      try {
-        const resumed = await completeProviderAzureSignIn();
-        if (resumed) {
-          setSigningIn(false);
-          setSessionStartModal({
-            open: true,
-            notification: {
-              id: resumed.context?.notificationId,
-              message: "You've signed in with Azure for this FL session.",
-              payload: { submission_id: resumed.context?.submissionId },
-            },
-          });
-          await finishAzureSignIn(resumed.account, resumed.context);
-        }
-      } catch (err) {
-        setAzureSignInResult({ ok: false, text: `Azure sign-in failed: ${err?.message || String(err)}` });
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Provider signs in with their own Azure account in response to an FL-session-start invite.
-  const joinSession = async (notification) => {
-    setSigningIn(true);
+  // Provider joins an FL session from its start invite: mark the invite read
+  // and go straight to the run page (which asks for their P3DX password).
+  const joinSession = (notification) => {
     const payload = parseNotificationPayload(notification);
-    const context = {
-      ownerUsername: payload.output_owner_id,
-      submissionId: payload.submission_id,
-      notificationId: notification?.id,
-    };
-    try {
-      const result = await signInProviderWithAzure(context);
-      if (result.redirected) return; // page is navigating to Microsoft
-      await finishAzureSignIn(result.account, context);
-    } catch (err) {
-      const text = `Azure sign-in failed: ${err?.message || String(err)}`;
-      setAzureSignInResult({ ok: false, text });
-      if (!sessionStartModal.open) setActionError(text);
-    } finally {
-      setSigningIn(false);
+    if (notification?.id) handleMarkRead(notification.id);
+    setSessionStartModal({ open: false, notification: null });
+    if (payload.submission_id) {
+      navigate(`/app/services/fl/orchestrator/${encodeURIComponent(payload.submission_id)}`, {
+        state: { role: "data-provider", submissionId: payload.submission_id },
+      });
     }
   };
 
   const closeSessionStartModal = () => setSessionStartModal({ open: false, notification: null });
   const openSessionStartModal = (notification) => {
-    setAzureSignInResult(null);
     setSessionStartModal({ open: true, notification });
   };
 
@@ -277,8 +205,8 @@ export function useNotifications(token, user) {
     notifications, loading, unreadCount, connected, actionError, setActionError,
     responseDrafts, setDraft, respondingId, canJoinFl, latestAskBySession,
     refresh: () => fetchNotifications(),
-    handleMarkRead, handleDismiss, handleRespond,
-    sessionStartModal, azureSignInResult, signingIn, joinSession,
+    handleMarkRead, handleDismiss, handleRespond, getToken,
+    sessionStartModal, joinSession,
     closeSessionStartModal, openSessionStartModal,
   };
 }
