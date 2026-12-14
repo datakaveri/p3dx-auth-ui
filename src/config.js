@@ -21,3 +21,11 @@ export const APD_URL = (import.meta.env.VITE_APD_URL || "http://localhost:8082")
 // TEE orchestrator routes (/v1/tee/...) are mounted.
 export const GOV_URL = (import.meta.env.VITE_GOV_URL || "http://localhost:8083/api/v1").replace(/\/+$/, "");
 export const TEE_URL = (import.meta.env.VITE_TEE_URL || "http://localhost:8083").replace(/\/+$/, "");
+
+// p3dx-infra-manager — providers give it their cloud token directly, so the
+// governance layer never sees it. INFRA_URL ends before /me (gateway:
+// /demo/infra; local: http://localhost:3003/infra/v1).
+export const INFRA_URL = (import.meta.env.VITE_INFRA_URL || "http://localhost:3003/infra/v1").replace(/\/+$/, "");
+// Where FL Azure tokens go: "gov" (old path) or "infra-manager". Must match
+// the governance layer's AZURE_TOKEN_STORE. TEE tokens always go to the infra manager.
+export const AZURE_TOKEN_STORE = import.meta.env.VITE_AZURE_TOKEN_STORE || "gov";

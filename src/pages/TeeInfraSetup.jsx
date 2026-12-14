@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { listMyInfraPolicies, submitPolicy } from "../api/policies";
 import { getInfrastructureDetails } from "../api/roleRequests";
+import { putProviderToken } from "../api/infraTokens";
 import { getClassesForProvider, getSizesForClass } from "../data/instanceSizeData";
 import { CodeBlock, Step } from "./FlInfraSetup";
 import { generateInfraId, slugify } from "../utils/infraIds";
@@ -94,6 +95,30 @@ export default function TeeInfraSetup() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState(null);
+  // Giving the token for one contract (sent to the infra manager only).
+  const [tokenContractId, setTokenContractId] = useState("");
+  const [armToken, setArmToken] = useState("");
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [tokenMessage, setTokenMessage] = useState(null);
+
+  const giveToken = async e => {
+    e.preventDefault();
+    const contractId = tokenContractId.trim();
+    if (!contractId) return setTokenMessage({ error: true, text: "Enter the contract ID" });
+    if (armToken.trim().split(".").length !== 3) return setTokenMessage({ error: true, text: "The token should have 3 parts separated by dots (it starts with eyJ)" });
+    setTokenBusy(true);
+    setTokenMessage(null);
+    try {
+      const res = await putProviderToken(token, { workload: "tee", contractId }, armToken);
+      setTokenMessage({ error: false, text: `Token saved for contract ${contractId}. It expires at ${res?.expiresAt || "its expiry time"}.` });
+    } catch (err) {
+      setTokenMessage({ error: true, text: err?.message || "Could not save the token" });
+    } finally {
+      // The short-lived token is not kept on the page once it has been sent.
+      setArmToken("");
+      setTokenBusy(false);
+    }
+  };
 
   const size = sizes.find(s => s.name === vmSize) || null;
   const sizeName = vmSize || DEFAULT_VM_SIZE;
@@ -390,6 +415,26 @@ export default function TeeInfraSetup() {
           The long text it prints (it starts with <code>eyJ...</code>) is your token. P3DX uses it to create {VM_NAME} in your
           resource group with the size you saved, and to delete it when the job ends.
         </div>
+        <form onSubmit={giveToken} style={{ marginTop: "14px", display: "grid", gap: "8px", maxWidth: "640px" }}>
+          <label style={{ fontSize: "14px" }}>
+            Contract ID (the TEE contract that names your infrastructure)
+            <input className="input" value={tokenContractId} onChange={e => setTokenContractId(e.target.value)} autoComplete="off" />
+          </label>
+          <label style={{ fontSize: "14px" }}>
+            Token
+            <textarea className="input" rows={3} value={armToken} onChange={e => setArmToken(e.target.value)} autoComplete="off" spellCheck={false} />
+          </label>
+          <div style={{ fontSize: "13px", color: "var(--text-light)" }}>
+            The token goes only to the P3DX infra manager. It checks with the governance layer that the contract names your
+            infrastructure; the governance layer never sees the token.
+          </div>
+          <div>
+            <button type="submit" className="btn btn-primary" disabled={tokenBusy}>{tokenBusy ? "Saving…" : "Give token"}</button>
+          </div>
+          {tokenMessage && (
+            <div style={{ fontSize: "14px", color: tokenMessage.error ? "var(--danger, #b42318)" : "var(--success, #067647)" }}>{tokenMessage.text}</div>
+          )}
+        </form>
       </div>
 
       <div className="card" style={{ marginBottom: "18px" }}>

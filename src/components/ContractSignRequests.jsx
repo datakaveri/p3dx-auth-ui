@@ -6,6 +6,8 @@ import {
   setConsentExpiry,
 } from "../api/contractSigning";
 import DpdpConsentNotice from "./DpdpConsentNotice";
+import { AZURE_TOKEN_STORE } from "../config";
+import { putProviderToken, savedFlVmSize } from "../api/infraTokens";
 
 // Data-provider panel: contracts (FL final roster, TEE, SMPC) that use one of
 // the provider's datasets. gov_layer hashes each contract and sends the hash
@@ -145,11 +147,19 @@ export default function ContractSignRequests({ token }) {
       // Sign the contract hash with the provider's own private key.
       const pem = await file.text();
       const signature = await signContractHash(pem, p.contract_hash);
+      // FL with the infra manager holding tokens: the token goes there first
+      // (keyed by the FL session), and the governance layer never gets it.
+      const tokenToInfra = p.technique === "FL" && AZURE_TOKEN_STORE === "infra-manager";
+      if (tokenToInfra) {
+        const submissionId = p.contract?.session_id;
+        if (!submissionId) throw new Error("This FL contract has no session id");
+        await putProviderToken(token, { workload: "fl", submissionId, vmSize: await savedFlVmSize(token) }, azToken);
+      }
       const res = await submitContractSignature(token, p.contract_id, {
         notificationId: n.id,
         contractHash: p.contract_hash,
         signature,
-        ...(p.technique === "FL"
+        ...(p.technique === "FL" && !tokenToInfra
           ? { azureAccessToken: azToken }
           : {}),
       });
