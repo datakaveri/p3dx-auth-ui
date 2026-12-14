@@ -173,6 +173,23 @@ export default function UserDashboard() {
             </button>
           ) : null}
 
+          {isTEE && hasInfraProvider ? (
+            <button
+              className="action-card"
+              type="button"
+              onClick={() =>
+                navigate("/app/services/anon/infra-setup", {
+                  state: { returnTo: location.pathname },
+                })
+              }
+            >
+              <div className="action-title">Set up Azure for TEE</div>
+              <div className="action-description">
+                Let P3DX run TEE jobs in a confidential VM in your Azure account.
+              </div>
+            </button>
+          ) : null}
+
           {/* Moved to Role Access (KeyPairCard):
           {keyRoleName && keyStatus ? (
             <button

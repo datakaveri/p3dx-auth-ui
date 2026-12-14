@@ -81,7 +81,7 @@ const TOKEN_CMD = `curl -s -X POST "https://login.microsoftonline.com/<tenant-id
   --data-urlencode "scope=https://management.azure.com/.default" \\
   --data-urlencode "grant_type=client_credentials" | jq -r .access_token`;
 
-function CodeBlock({ text }) {
+export function CodeBlock({ text }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -115,7 +115,7 @@ function CodeBlock({ text }) {
   );
 }
 
-function Step({ n, title, children }) {
+export function Step({ n, title, children }) {
   return (
     <div className="card" style={{ marginBottom: "18px" }}>
       <h3 className="section-title" style={{ marginTop: 0 }}>Step {n}: {title}</h3>
@@ -163,7 +163,8 @@ export default function FlInfraSetup() {
         for (const item of candidates) {
           const res = await getInfrastructureDetails(token, item.item_id);
           const infra = res?.infrastructure;
-          if (res?.status !== "SUCCESS" || !infra?.azure) continue;
+          // Skip the provider's other Azure setups (the TEE one uses TEE-VM).
+          if (res?.status !== "SUCCESS" || !infra?.azure || (infra.azure.vm_name && infra.azure.vm_name !== VM_NAME)) continue;
           if (cancelled) return;
           setExistingInfraId(item.item_id);
           if (infra.capacity?.instance_class) setVmClass(infra.capacity.instance_class);
