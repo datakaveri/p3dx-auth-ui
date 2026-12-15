@@ -26,8 +26,8 @@ const ADDRESS_SUGGESTION = "10.61.0.0/24";
 // P3DX side: the cluster network the TEE VM talks to, and ranges it must not overlap.
 const P3DX_NETWORK = "172.16.0.0/24";
 const NO_OVERLAP = ["172.16.0.0/16", "10.42.0.0/16", "10.43.0.0/16"];
-// The P3DX TEE cloud-api-adaptor listens on UDP 4791 (4790 is the Azure peer-pods CAA).
-const VXLAN_PORT = "4791";
+// VXLAN port of the P3DX TEE cloud-api-adaptor (tested end to end on 15 Dec; 4791 failed).
+const VXLAN_PORT = "4790";
 const AGENT_PORT = "15150";
 const POLICY_NAME = "P3DX TEE VM restriction";
 
