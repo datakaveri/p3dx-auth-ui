@@ -97,11 +97,12 @@ export default function WorkloadForm() {
   const returnTo = location.state?.returnTo || "/app/services/fl";
   // FL vs SMPC is chosen on the dashboard the user came from, not here.
   const technique = location.state?.technique;
-  // Infrastructure selection (InfraCat) only applies to SMPC — Spider/FL/TEE
-  // never show or require it.
+  // Infrastructure selection (InfraCat): SMPC needs exactly 2; TEE may pick
+  // 1 (the provider whose cloud runs the TEE). Spider/FL never show it.
   const isSMPCTechnique = technique === "SMPC";
   // Workload selection only applies to TEE — exactly one is required.
   const isTEETechnique = technique === "TEE";
+  const infraCap = isSMPCTechnique ? 2 : 1;
   // FL: the output owner picks datasets here, then continues to the FL
   // configuration page with them (no contract is generated from here).
   const isFLTechnique = technique === "FL";
@@ -115,7 +116,7 @@ export default function WorkloadForm() {
   // SMPC/TEE only: which catalogue tab is active ("dataset" | "infra" for
   // SMPC, "dataset" | "workload" for TEE). FL never sees tabs at all.
   const [activeTab, setActiveTab] = useState("dataset");
-  const showInfraTab = isSMPCTechnique && activeTab === "infra";
+  const showInfraTab = (isSMPCTechnique || isTEETechnique) && activeTab === "infra";
   const showWorkloadTab = isTEETechnique && activeTab === "workload";
   // Each tab keeps its own independent search term.
   const [datasetSearchQuery, setDatasetSearchQuery] = useState("");
@@ -195,7 +196,7 @@ export default function WorkloadForm() {
   const [infraDetailsCache, setInfraDetailsCache] = useState({});
 
   useEffect(() => {
-    if (!isSMPCTechnique) return undefined;
+    if (!isSMPCTechnique && !isTEETechnique) return undefined;
     let cancelled = false;
     async function loadInfrastructure() {
       setInfraLoading(true);
@@ -213,7 +214,7 @@ export default function WorkloadForm() {
     }
     if (token) loadInfrastructure();
     return () => { cancelled = true; };
-  }, [isSMPCTechnique, token]);
+  }, [isSMPCTechnique, isTEETechnique, token]);
 
   // Workload state
   const [isGenerating, setIsGenerating] = useState(false);
@@ -283,7 +284,7 @@ export default function WorkloadForm() {
   const handleInfraSelect = (itemId) => {
     setSelectedInfraIds(prev => {
       if (prev.includes(itemId)) return prev.filter(x => x !== itemId);
-      if (prev.length >= 2) return prev;
+      if (prev.length >= infraCap) return prev;
       return [...prev, itemId];
     });
   };
@@ -559,6 +560,14 @@ export default function WorkloadForm() {
                 <Cpu size={14} />
                 Workload
               </button>
+              <button
+                type="button"
+                className={`cat-tab${activeTab === "infra" ? " cat-tab--active" : ""}`}
+                onClick={() => setActiveTab("infra")}
+              >
+                <HardDrive size={14} />
+                Infrastructure
+              </button>
             </div>
           )}
           {!showWorkloadTab && (
@@ -638,7 +647,7 @@ export default function WorkloadForm() {
                     // Once 2 are selected, every other row's select button
                     // disables — makes the exactly-2 cap discoverable rather
                     // than a silent no-op on a 3rd click.
-                    const capReached = selectedInfraIds.length >= 2 && !isSelected;
+                    const capReached = selectedInfraIds.length >= infraCap && !isSelected;
                     const isExpanded = expandedInfraIds.has(infra.item_id);
                     const detail = infraDetailsCache[infra.item_id];
                     return (
@@ -810,14 +819,14 @@ export default function WorkloadForm() {
           </div>
         )}
 
-        {/* Infrastructure slot(s) — SMPC only, exactly 2 required */}
-        {isSMPCTechnique && (
+        {/* Infrastructure slot(s) — SMPC exactly 2, TEE optional 1 */}
+        {(isSMPCTechnique || isTEETechnique) && (
           <div className={`cat-slot${selectedInfraIds.length ? " cat-slot--filled" : ""}`}>
             <div className="cat-slot__icon">
               <HardDrive size={16} />
             </div>
             <div className="cat-slot__info">
-              <div className="cat-slot__label">Infrastructure ({selectedInfraIds.length}/2)</div>
+              <div className="cat-slot__label">Infrastructure ({selectedInfraIds.length}/{infraCap}{isTEETechnique ? ", optional" : ""})</div>
               {selectedInfras.length ? (
                 selectedInfras.map(infra => (
                   <div key={infra.item_id} className="cat-slot__value" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>

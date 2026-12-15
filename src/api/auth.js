@@ -1,4 +1,5 @@
-import { CONTROLPLANE_URL, GOV_URL } from "../config";
+import { AZURE_TOKEN_STORE, CONTROLPLANE_URL, GOV_URL } from "../config";
+import { notifyAzureTokenReplaced, putProviderToken, savedFlVmSize } from "./infraTokens";
 import { authFetch, getFreshAccessToken } from "./session";
 
 async function parseJsonSafe(res) {
@@ -333,6 +334,12 @@ export async function issueVmCredential(submissionId, password, token) {
 // Data provider: replace the Azure ARM token stored for this session (the
 // one given at contract signing) after it expired or was never stored.
 export async function updateAzureAccessToken(submissionId, azureAccessToken, token) {
+  if (AZURE_TOKEN_STORE === "infra-manager") {
+    const vmSize = await savedFlVmSize(token);
+    const data = await putProviderToken(token, { workload: "fl", submissionId, vmSize }, azureAccessToken);
+    await notifyAzureTokenReplaced(token, submissionId);
+    return { status: "SUCCESS", expires_at: data?.expiresAt || "" };
+  }
   const res = await authFetch(`${GOV_URL}/me/fl/azure-access`, {
     method: "PUT",
     headers: {
